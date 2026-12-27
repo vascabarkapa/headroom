@@ -20,15 +20,6 @@ stop_app() {
 [ "$(id -u)" != 0 ] || die "Run without sudo."
 ./build.sh
 
-# An earlier version was named Cuvar. If present, it is stopped (which puts everything back to normal) and removed.
-if [ -d "$HOME/Applications/Cuvar.app" ] || [ -f "$HOME/Library/LaunchAgents/local.cuvar.plist" ]; then
-  launchctl bootout "$DOMAIN/local.cuvar" 2>/dev/null || true
-  pkill -TERM -u "$(id -u)" -x Cuvar 2>/dev/null || true
-  for _ in 1 2 3 4 5 6 7 8; do pgrep -u "$(id -u)" -x Cuvar >/dev/null || break; sleep 1; done
-  rm -f "$HOME/Library/LaunchAgents/local.cuvar.plist"; rm -rf "$HOME/Applications/Cuvar.app" "$HOME/Library/Application Support/Cuvar"
-  echo "The old version (Cuvar) was removed."
-fi
-
 echo "Installing..."
 stop_app
 mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
