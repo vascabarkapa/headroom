@@ -17,7 +17,7 @@ APP="build/Headroom.app"; B="$APP/Contents"
 rm -rf build; mkdir -p "$B/MacOS" "$B/Resources" build/Headroom.iconset
 
 echo "Building the app..."
-xcrun clang -Os -flto -fobjc-arc -mmacosx-version-min=12.0 -Wall -Wno-deprecated-declarations \
+xcrun clang -arch arm64 -arch x86_64 -Os -flto -fobjc-arc -mmacosx-version-min=12.0 -Wall -Wno-deprecated-declarations \
   src/core.c src/mac.c src/app.m -framework Cocoa -framework UserNotifications -Wl,-dead_strip -o "$B/MacOS/Headroom" \
   || die "Build failed."
 xcrun strip -x "$B/MacOS/Headroom"

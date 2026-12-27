@@ -12,7 +12,7 @@ Headroom sits in your menu bar and handles it for you. When memory runs low, it 
 
 ## Why you'll like it
 
-- **It works on its own.** Install it once. It starts with your Mac and steps in only when memory gets tight.
+- **It works on its own.** Install it once, and it steps in only when memory gets tight.
 - **Work is paused, not lost.** Headroom never quits anything by itself. That choice is always yours.
 - **It leaves your apps alone.** Your browser, your editor and the agents themselves are not touched, only the heavy work the agents start.
 - **It's tiny.** The whole app is just over 1 MB.
@@ -44,15 +44,31 @@ Claude and Codex, on any Mac with macOS 12 or later.
 
 ## Get Headroom
 
+### The quick way
+
 Open Terminal, paste this and press Return:
 
 ```
-git clone https://github.com/vascabarkapa/headroom.git && cd headroom && ./install.sh
+curl -fsSL https://raw.githubusercontent.com/vascabarkapa/headroom/main/install.sh | bash
 ```
 
-When the ring appears in your menu bar, you're done. If your Mac asks to install Apple's developer tools, accept, wait for it to finish, then run the same line again.
+When the ring appears in your menu bar, you're done. Headroom will also start whenever you log in. Run the same line again any time to get the latest version.
 
-To remove Headroom, run `./uninstall.sh` from the same folder. Anything paused continues first.
+### Or download it
+
+1. [**Download Headroom**](https://github.com/vascabarkapa/headroom/releases/latest/download/Headroom.dmg), open the file and drag Headroom to Applications.
+2. Open Headroom. The first time, your Mac will block it, because the app isn't registered with Apple. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+3. Click the ring, then **Settings → Start at login**, so it's always there when you need it.
+
+### Removing it
+
+If you used the quick way, paste this in Terminal. Anything paused continues first.
+
+```
+curl -fsSL https://raw.githubusercontent.com/vascabarkapa/headroom/main/uninstall.sh | bash
+```
+
+If you downloaded it, turn off **Start at login**, choose **Quit Headroom** from the menu and drag the app to the Trash.
 
 ## Good to know
 

@@ -27,6 +27,8 @@ static NSString *stateFile(void) { return [supportDir() stringByAppendingPathCom
 static NSString *stateName(void) { return core.state == 2 ? @"critical" : core.state == 1 ? @"tight" : @"OK"; }
 static NSString *logFile(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/Headroom.log"]; }
 
+static NSString *loginFile(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/local.headroom.plist"]; }
+
 static void logLine(NSString *s) {
   static NSDateFormatter *f;
   if (!f) { f = [[NSDateFormatter alloc] init]; [f setDateFormat:@"yyyy-MM-dd HH:mm:ss"]; }
@@ -323,6 +325,8 @@ static int writeIcons(NSString *dir) {
   [self toggle:@"claude" name:@"Watch Claude" in:s]; [self toggle:@"codex" name:@"Watch Codex" in:s];
   [s addItem:[NSMenuItem separatorItem]];
   [self toggle:@"notify" name:@"Notify me about pauses" in:s];
+  [[self add:@"Start at login" to:s sel:@selector(flipLogin:) obj:nil]
+    setState:[[NSFileManager defaultManager] fileExistsAtPath:loginFile()] ? NSControlStateValueOn : NSControlStateValueOff];
   [self add:@"Open log" to:menu sel:@selector(openLog:) obj:nil];
   [menu addItem:[NSMenuItem separatorItem]];
   [self add:@"Quit Headroom" to:menu sel:@selector(quit:) obj:nil];
@@ -364,6 +368,23 @@ static int writeIcons(NSString *dir) {
 - (void)goAuto:(id)x { (void)x; [[NSUserDefaults standardUserDefaults] setInteger:2 forKey:@"mode"]; [self applySettings]; logLine(@"Automatic mode on"); }
 - (void)setChoice:(NSMenuItem *)i { NSArray *o = [i representedObject]; [[NSUserDefaults standardUserDefaults] setInteger:[o[1] integerValue] forKey:o[0]]; [self applySettings]; }
 - (void)flip:(NSMenuItem *)i { NSUserDefaults *d = [NSUserDefaults standardUserDefaults]; NSString *k = [i representedObject]; [d setBool:![d boolForKey:k] forKey:k]; [self applySettings]; }
+// Same file that install.sh writes. It takes effect at the next login, so the running app is not affected.
+- (void)flipLogin:(id)x {
+  (void)x;
+  NSFileManager *f = [NSFileManager defaultManager]; NSString *exe = [[NSBundle mainBundle] executablePath]; bool ok;
+  if ([f fileExistsAtPath:loginFile()]) ok = [f removeItemAtPath:loginFile() error:NULL];
+  else if ([exe containsString:@"/AppTranslocation/"] || [exe hasPrefix:@"/Volumes/"]) {   // a temporary place that is gone after a restart
+    NSAlert *a = [[NSAlert alloc] init];
+    [a setMessageText:@"Move Headroom to Applications first"];
+    [a setInformativeText:@"Quit Headroom, drag it to the Applications folder, open it from there and try again."];
+    [NSApp activateIgnoringOtherApps:YES]; [a runModal]; return;
+  } else {
+    [f createDirectoryAtPath:[loginFile() stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
+    ok = [@{@"Label": @"local.headroom", @"ProgramArguments": @[exe], @"RunAtLoad": @YES,
+      @"KeepAlive": @{@"SuccessfulExit": @NO}, @"ProcessType": @"Interactive"} writeToFile:loginFile() atomically:YES];
+  }
+  logLine(!ok ? @"Could not change starting at login" : [f fileExistsAtPath:loginFile()] ? @"Start at login on" : @"Start at login off");
+}
 - (void)openLog:(id)x { (void)x; [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:logFile()]]; }
 - (void)quit:(id)x { (void)x; [NSApp terminate:nil]; }
 @end

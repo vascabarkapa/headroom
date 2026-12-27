@@ -4,14 +4,25 @@ Technical notes for anyone who wants to build or change Headroom. For what the a
 
 ## Commands
 
-You need macOS 12 or later and the Xcode Command Line Tools.
+You need macOS 12 or later and the Xcode Command Line Tools. Run these from a copy of the project:
 
 ```
 ./install.sh      # build, check and install into ~/Applications
 ./uninstall.sh    # stop and remove
 ./build.sh        # only build into build/Headroom.app
 ./test.sh         # logic tests
+./package.sh      # build build/Headroom.dmg for a release
 ```
+
+Run on its own, as in the README, `install.sh` downloads the latest release instead of building from source.
+
+## Releasing
+
+1. Set the version in `src/Info.plist`.
+2. Run `./test.sh` and `./package.sh`.
+3. Create a GitHub release and attach `build/Headroom.dmg`. Keep that file name, because the installer and the README link to it.
+
+The app runs on Apple silicon and Intel. It is signed ad hoc and not notarized, so macOS blocks a downloaded copy until the user allows it. Files downloaded with `curl` are not affected.
 
 ## How it decides
 
