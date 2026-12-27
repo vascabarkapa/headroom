@@ -10,6 +10,10 @@ AI agents can start a lot of heavy work at once. Your memory fills up, everythin
 
 Headroom sits in your menu bar and handles it for you. When memory runs low, it slows down or pauses the heavy work your agents started. When there is room again, everything continues where it left off.
 
+<p align="center">
+  <img src="docs/menu.png" width="460" alt="The Headroom menu: memory is critical, two tests are paused, and two other processes are slowed down">
+</p>
+
 ## Why you'll like it
 
 - **It works on its own.** Install it once, and it steps in only when memory gets tight.
@@ -23,11 +27,11 @@ Headroom sits in your menu bar and handles it for you. When memory runs low, it 
 The ring in your menu bar fills up as your memory does. It sits next to the system icons, and you can move it by holding ⌘ and dragging.
 
 | Ring | What it means |
-|---|---|
-| 🟢 Green | Plenty of room. Headroom stays out of the way. |
-| 🟠 Orange | Memory is getting tight. Heavy work is slowed down. |
-| 🔴 Red | Memory is very low, or some work is paused until there is room. |
-| ⚪️ Gray | Headroom is turned off. |
+|:---:|---|
+| <img src="docs/ring-green.png" width="40" alt="Green ring with a dot"> | Plenty of room. Headroom stays out of the way. |
+| <img src="docs/ring-orange.png" width="40" alt="Orange ring with a dash"> | Memory is getting tight. Heavy work is slowed down. |
+| <img src="docs/ring-red.png" width="40" alt="Red ring with a pause sign"> | Memory is very low, or some work is paused until there is room. |
+| <img src="docs/ring-gray.png" width="40" alt="Empty gray ring"> | Headroom is turned off. |
 
 Click the ring to see what your agents are running and how much memory each item uses. You can pause, resume or quit any of it yourself, or tell Headroom to leave it alone.
 
@@ -37,6 +41,10 @@ Click the ring to see what your agents are running and how much memory each item
 - **Choose when it steps in:** early, normally or late.
 - **Need full power?** Turn it off for an hour. It comes back by itself.
 - **Want to know?** Get a notification whenever something is paused.
+
+<p align="center">
+  <img src="docs/settings.png" width="309" alt="Headroom settings: how much it does, when it reacts, which AI agents to watch, notifications and starting at login">
+</p>
 
 ## Works with
 
