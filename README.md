@@ -1,54 +1,65 @@
-# Headroom
+<p align="center">
+  <img src="docs/icon.png" width="160" alt="Headroom icon: a green ring around a glowing dot">
+</p>
 
-A small Mac menu bar app that protects your Mac's memory while you work with AI agents. When the heavy processes they start use too much RAM, Headroom slows them down or pauses them, then resumes them once memory frees up. It never quits anything on its own.
+<h1 align="center">Headroom</h1>
 
-## Getting started
+<p align="center"><strong>Let your AI agents work hard. Keep your Mac usable.</strong></p>
 
-You need macOS 12 or later and the Xcode Command Line Tools (the installer asks for them if they are missing).
+AI agents can start a lot of heavy work at once. Your memory fills up, everything stutters, and you end up hunting for whatever is eating your RAM.
 
-```
-cd path/to/Headroom
-./install.sh      # build, check and install into ~/Applications
-./uninstall.sh    # stop and remove
-./build.sh        # only build into build/Headroom.app
-./test.sh         # logic tests
-```
+Headroom sits in your menu bar and handles it for you. When memory runs low, it slows down or pauses the heavy work your agents started. When there is room again, everything continues where it left off.
 
-## How it decides
+## Why you'll like it
 
-The thresholds below apply to the "React normally" setting.
+- **It works on its own.** Install it once. It starts with your Mac and steps in only when memory gets tight.
+- **Work is paused, not lost.** Headroom never quits anything by itself. That choice is always yours.
+- **It leaves your apps alone.** Your browser, your editor and the agents themselves are not touched, only the heavy work the agents start.
+- **It's tiny.** The whole app is just over 1 MB.
+- **It's private.** Headroom never connects to the internet. There is no account and no tracking.
 
-| State | When | What it does |
-|---|---|---|
-| OK | at least 25% of memory is free | resumes paused processes one by one, then restores full speed |
-| Tight | 20% or less is free, or memory is disappearing quickly | slows heavy processes down (moves them to background priority) |
-| Critical | 10% or less is free, or macOS reports critical pressure | pauses the heaviest half while the rest run at full speed |
+## One look tells you everything
 
-- It currently recognizes two agents: Claude and Codex. Each can be turned off in Settings.
-- It only touches processes larger than 100 MB that an agent started to run a command, such as tests, builds, scripts or browsers.
-- It does not touch the agents themselves, their MCP servers, system processes, apps from `/Applications`, databases, Docker, git or ssh.
-- While there is enough memory, it only reads the memory state every 3 seconds and looks at processes every 15 seconds. When memory gets tight, it checks every second.
-- Before every action it checks that this is still the same process. The list of paused processes is kept on disk, so after a crash the app resumes them the next time it starts.
+The ring in your menu bar fills up as your memory does.
 
-## Files
-
-| File | What is in it |
+| Ring | What it means |
 |---|---|
-| `src/core.c`, `src/core.h` | the logic: whose process it is and when to slow, pause and resume it; no macOS calls |
-| `src/mac.c`, `src/mac.h` | reading memory and processes, slowing down and signals |
-| `src/app.m` | icon, menu, settings and log |
-| `src/Info.plist` | app details and version |
-| `tests/test_core.c` | process recognition tests and a simulation of heavy workloads |
+| 🟢 Green | Plenty of room. Headroom stays out of the way. |
+| 🟠 Orange | Memory is getting tight. Heavy work is slowed down. |
+| 🔴 Red | Memory is very low, or some work is paused until there is room. |
+| ⚪️ Gray | Headroom is turned off. |
 
-The thresholds are set in `loadSettings` (`src/app.m`), and the list of processes it leaves alone is in `core_protected` (`src/core.c`).
+Click the ring to see what your agents are running and how much memory each item uses. You can pause, resume or quit any of it yourself, or tell Headroom to leave it alone.
 
-## Where it keeps things
+## Make it yours
 
-- Log: `~/Library/Logs/Headroom.log`
-- Automatic start: `~/Library/LaunchAgents/local.headroom.plist`
-- State: `~/Library/Application Support/Headroom`
+- **Choose how much it does:** slow and pause automatically, only slow down, or just watch and take notes.
+- **Choose when it steps in:** early, normally or late.
+- **Need full power?** Turn it off for an hour. It comes back by itself.
+- **Want to know?** Get a notification whenever something is paused.
 
-## Limitations
+## Works with
 
-- A paused process, such as a test, can fail with a timeout if the pause lasts too long. The log shows what was paused and when.
-- It does not see processes running in a virtual machine or Docker, or commands you run yourself in Terminal.
+Claude and Codex, on any Mac with macOS 12 or later.
+
+## Get Headroom
+
+Open Terminal, paste this and press Return:
+
+```
+git clone https://github.com/vascabarkapa/headroom.git && cd headroom && ./install.sh
+```
+
+When the ring appears in your menu bar, you're done. If your Mac asks to install Apple's developer tools, accept, wait for it to finish, then run the same line again.
+
+To remove Headroom, run `./uninstall.sh` from the same folder. Anything paused continues first.
+
+## Good to know
+
+**Can pausing cause problems?** Sometimes. If something is paused for a long time, it may give up waiting and need to be run again. The log in the menu shows what was paused and when.
+
+**Does it manage everything on my Mac?** No, only heavy work started by your AI agents. It doesn't manage things you start yourself, or work running inside Docker or a virtual machine.
+
+---
+
+Curious how it works inside? See the [technical notes](docs/DEVELOPMENT.md).
