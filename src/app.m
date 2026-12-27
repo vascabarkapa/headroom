@@ -309,6 +309,8 @@ static int writeIcons(NSString *dir) {
   [i setImage:[NSImage imageWithSize:NSMakeSize(14, 14) flipped:NO drawingHandler:^BOOL(NSRect r) {
     (void)r; [stateColor(k) setFill]; [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1, 1, 12, 12)] fill];
     [[NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:.7] setFill]; if (k == 1 || k == 2) glyph(7, 7, .48, k); return YES; }]];
+  // macOS 27 hides images in menus unless asked. Set by name, so this also builds with older SDKs.
+  if ([i respondsToSelector:NSSelectorFromString(@"setPreferredImageVisibility:")]) [i setValue:@1 forKey:@"preferredImageVisibility"];
 }
 - (void)menuWillOpen:(NSMenu *)m { if (m == menu) menuOpen = YES; }
 - (void)menuDidClose:(NSMenu *)m { if (m == menu) menuOpen = NO; }
