@@ -17,8 +17,8 @@ APP="build/Headroom.app"; B="$APP/Contents"
 rm -rf build; mkdir -p "$B/MacOS" "$B/Resources" build/Headroom.iconset
 
 echo "Building the app..."
-xcrun clang -arch arm64 -arch x86_64 -Os -flto -fobjc-arc -mmacosx-version-min=12.0 -Wall -Wno-deprecated-declarations \
-  src/core.c src/mac.c src/app.m -framework Cocoa -framework UserNotifications -Wl,-dead_strip -o "$B/MacOS/Headroom" \
+xcrun clang -arch arm64 -arch x86_64 -Oz -flto -fobjc-arc -mmacosx-version-min=12.0 -Wall -Wno-deprecated-declarations \
+  src/core.c src/agents.c src/mac.c src/app.m -framework Cocoa -framework UserNotifications -Wl,-dead_strip,-no_function_starts,-no_data_const -o "$B/MacOS/Headroom" \
   || die "Build failed."
 xcrun strip -x "$B/MacOS/Headroom"
 cp src/Info.plist "$B/Info.plist"

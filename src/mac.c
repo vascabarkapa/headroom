@@ -24,7 +24,8 @@ uint64_t mac_start(int pid, bool *stopped) {
 Mem mac_memory(void) {
   static mach_port_t host; if (!host) host = mach_host_self();
   Mem m = {1, 100, 0, 0};
-  size_t l = sizeof m.total; sysctlbyname("hw.memsize", &m.total, &l, NULL, 0);
+  static uint64_t total; size_t l = sizeof total; if (!total) sysctlbyname("hw.memsize", &total, &l, NULL, 0);
+  m.total = total;
   int v = 0; l = sizeof v;
   if (!sysctlbyname("kern.memorystatus_vm_pressure_level", &v, &l, NULL, 0) && v > 0) m.level = v;
   vm_statistics64_data_t s; mach_msg_type_number_t c = HOST_VM_INFO64_COUNT;
@@ -40,53 +41,62 @@ Mem mac_memory(void) {
   return m;
 }
 
-static void args(int pid, char *out, int n) {
-  static char *buf; static size_t cap;
+// Reads the arguments (separated by '\n') and returns the agent named by the environment. Nothing else from the environment is kept.
+static int details(int pid, char *out, int n) {
+  static size_t cap;
   out[0] = 0;
-  if (!buf) { int mx = 0; size_t l = sizeof mx; int q[2] = {CTL_KERN, KERN_ARGMAX};
-    if (sysctl(q, 2, &mx, &l, NULL, 0) || mx <= 0) mx = 1 << 20;
-    cap = (size_t)mx; buf = malloc(cap); if (!buf) return; }
+  if (!cap) { int mx = 0; size_t l = sizeof mx; int q[2] = {CTL_KERN, KERN_ARGMAX};
+    cap = sysctl(q, 2, &mx, &l, NULL, 0) || mx <= 0 ? 1 << 20 : (size_t)mx; }
+  static char *buf; if (!buf && !(buf = malloc(cap + 1))) return 0;
   int q[3] = {CTL_KERN, KERN_PROCARGS2, pid}; size_t l = cap;
-  if (sysctl(q, 3, buf, &l, NULL, 0) || l <= sizeof(int)) return;
+  if (sysctl(q, 3, buf, &l, NULL, 0) || l <= sizeof(int)) return 0;
+  buf[l] = 0;
   int argc; memcpy(&argc, buf, sizeof argc);
   char *p = buf + sizeof argc, *e = buf + l;
   while (p < e && *p) p++;                       // path
   while (p < e && !*p) p++;                      // zero padding
   int w = 0;
-  for (int i = 0; i < argc && p < e && w < n - 2; i++) {
-    if (i) out[w++] = '\n';
-    while (p < e && *p && w < n - 2) { out[w++] = *p == '\n' ? ' ' : *p; p++; }
-    while (p < e && *p) p++;
+  for (int i = 0; i < argc && p < e; i++) {
+    if (i && w < n - 1) out[w++] = '\n';
+    while (p < e && *p) { if (w < n - 1) out[w++] = *p == '\n' ? ' ' : *p; p++; }
     p++;
   }
   out[w] = 0;
+  int best = 0;
+  while (p < e && *p) { int m = agent_by_env(p); if (m >> 8 > best >> 8) best = m; p += strlen(p) + 1; }
+  return best & 255;
 }
 
 static int cmp(const void *a, const void *b) { return ((const Raw *)a)->pid - ((const Raw *)b)->pid; }
 
-// Arguments are read only for new processes; for known ones they are copied from the previous list. This is the biggest saving.
+// Path, arguments and environment are read only for new processes; for known ones the result is copied from the previous list.
 int mac_list(Raw *out, int max) {
   static int pids[8192]; static Raw *prev; static int np; static size_t cap;
-  int n = proc_listallpids(pids, sizeof pids), k = 0; uid_t me = getuid(); time_t t = time(NULL);
-  if (n > 8192) n = 8192;
+  int n = proc_listpids(PROC_UID_ONLY, getuid(), pids, sizeof pids) / (int)sizeof *pids, k = 0; time_t t = time(NULL);
   for (int i = 0; i < n && k < max; i++) {
-    struct proc_bsdinfo b; char path[PROC_PIDPATHINFO_MAXSIZE];
-    if (pids[i] <= 1 || pids[i] == getpid() || !info(pids[i], &b) || b.pbi_uid != me || b.pbi_status == 5) continue;
-    if (proc_pidpath(pids[i], path, sizeof path) <= 0) continue;
-    Raw *r = &out[k++];
-    r->pid = pids[i]; r->ppid = (int)b.pbi_ppid; r->start = st(&b); r->stopped = b.pbi_status == 4; r->mem = 0;
-    strlcpy(r->path, path, sizeof r->path);
-    const Raw *o = np ? bsearch(r, prev, (size_t)np, sizeof *r, cmp) : NULL;
-    // For its first 20 s a process may still change its name (e.g. "node (vitest 1)").
-    if (o && o->start == r->start && t - (time_t)b.pbi_start_tvsec > 20 && !strcmp(o->path, r->path)) memcpy(r->args, o->args, sizeof r->args);
-    else args(r->pid, r->args, sizeof r->args);
-    struct rusage_info_v2 u;
-    if (!proc_pid_rusage(r->pid, RUSAGE_INFO_V2, (rusage_info_t *)&u)) r->mem = u.ri_phys_footprint;
+    struct proc_bsdinfo b; char path[PROC_PIDPATHINFO_MAXSIZE], args[1024];
+    if (pids[i] <= 1 || pids[i] == getpid() || !info(pids[i], &b) || b.pbi_status == 5) continue;   // 5: SZOMB
+    Raw *r = &out[k], *o; r->pid = pids[i];
+    o = np ? bsearch(r, prev, (size_t)np, sizeof *r, cmp) : NULL;
+    // For its first 20 s a process may still change its name (e.g. "node (vitest 1)"). A new comm means it became another program.
+    if (o && o->start == st(&b) && o->settled && !strncmp(o->comm, b.pbi_comm, sizeof o->comm - 1)) *r = *o;
+    else {
+      if (proc_pidpath(pids[i], path, sizeof path) <= 0) continue;
+      memset(r, 0, sizeof *r); r->pid = pids[i]; r->start = st(&b); r->settled = t - (time_t)b.pbi_start_tvsec > 20;
+      strlcpy(r->comm, b.pbi_comm, sizeof r->comm);
+      int mark = details(r->pid, args, sizeof args); core_classify(r, path, args, mark);
+    }
+    r->ppid = (int)b.pbi_ppid; r->stopped = b.pbi_status == 4; k++;
   }
   qsort(out, (size_t)k, sizeof *out, cmp);
   if ((size_t)k > cap) { Raw *x = realloc(prev, (size_t)(k + 64) * sizeof *x); if (!x) { np = 0; return k; } prev = x; cap = (size_t)k + 64; }
   memcpy(prev, out, (size_t)k * sizeof *out); np = k;
   return k;
+}
+
+uint64_t mac_footprint(int pid) {
+  struct rusage_info_v2 u;
+  return proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&u) ? 0 : u.ri_phys_footprint;
 }
 
 // Before every action, check that this is still the same process and not a new one with the same pid.

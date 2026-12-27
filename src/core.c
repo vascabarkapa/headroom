@@ -5,9 +5,6 @@
 #include <string.h>
 
 static const char *base(const char *s) { const char *b = strrchr(s, '/'); return b ? b + 1 : s; }
-static bool ends(const char *s, const char *e) {
-  size_t a = strlen(s), b = strlen(e); return a >= b && !strcmp(s + a - b, e);
-}
 static bool ieq(const char *a, const char *b) {
   while (*a && *b) if (tolower((unsigned char)*a++) != tolower((unsigned char)*b++)) return false;
   return *a == *b;
@@ -23,20 +20,26 @@ static bool arg(const char *args, int k, char *out, int n) {
 
 void core_init(Core *c) {
   memset(c, 0, sizeof *c);
-  c->tight = 20; c->crit = 10; c->watch[1] = c->watch[2] = true;
+  c->tight = 20; c->crit = 10; for (int i = 1; i < AGENT_COUNT; i++) c->watch[i] = true;
   c->lastPause = c->lastResume = -1e9; c->lastT = -1;
 }
 
+static bool runtime(const char *b) {
+  static const char *const l[] = {"node", "bun", "deno", 0};
+  return in(b, l) || !strncasecmp(b, "python", 6);
+}
+
 int core_agent(const char *path, const char *args) {
-  const char *b = base(path); char a0[1024], a1[1024];
-  if (ieq(b, "claude") || strstr(path, "/claude/versions/") || strstr(path, "/Claude.app/")) return AGENT_CLAUDE;
-  if (ieq(b, "codex") || starts(b, "codex-") || strstr(path, "/Codex.app/")) return AGENT_CODEX;
-  arg(args, 0, a0, sizeof a0); arg(args, 1, a1, sizeof a1);
-  if (!strcmp(base(a0), "claude")) return AGENT_CLAUDE;
-  if (!strcmp(base(a0), "codex")) return AGENT_CODEX;
-  if (!strcmp(b, "node") || !strcmp(b, "bun")) {
-    if (strstr(a1, "@anthropic-ai/claude-code/") || ends(a1, "/bin/claude")) return AGENT_CLAUDE;
-    if (strstr(a1, "@openai/codex/") || ends(a1, "/bin/codex")) return AGENT_CODEX;
+  char a[1024]; int id = agent_by_path(path);
+  if (!id) id = agent_by_name(path);
+  if (!id && arg(args, 0, a, sizeof a)) id = agent_by_name(a);
+  if (id || !runtime(base(path))) return id;
+  // Many agents are scripts, so the program is node or python and the first argument that is not an option names the agent.
+  for (int k = 1; k < 12 && arg(args, k, a, sizeof a); k++) {
+    if (!strcmp(a, "-m")) return arg(args, k + 1, a, sizeof a) ? agent_by_name(a) : AGENT_NONE;
+    if (!strcmp(a, "-r") || !strcmp(a, "--require") || !strcmp(a, "--import") || !strcmp(a, "--loader")) { k++; continue; }
+    if (a[0] == '-') continue;
+    id = agent_by_path(a); return id ? id : agent_by_name(a);
   }
   return AGENT_NONE;
 }
@@ -83,27 +86,35 @@ static bool has_mcp(const char *s) {
   return false;
 }
 
+void core_classify(Raw *r, const char *path, const char *args, int mark) {
+  r->agent = (uint8_t)core_agent(path, args); r->mark = (uint8_t)mark;
+  r->shell = core_shell(path); r->safe = core_protected(path); r->mcp = has_mcp(args);
+  core_label(path, args, r->label, sizeof r->label);
+}
+
 static int cmp_raw(const void *a, const void *b) { return ((const Raw *)a)->pid - ((const Raw *)b)->pid; }
-static const Raw *find(const Raw *r, int n, int pid) { Raw k; k.pid = pid; return bsearch(&k, r, n, sizeof *r, cmp_raw); }
+static const Raw *find(const Raw *r, int n, int pid) { static Raw k; k.pid = pid; return bsearch(&k, r, n, sizeof *r, cmp_raw); }
 
 // r must be sorted by pid.
 void core_update(Core *c, const Raw *r, int n) {
   for (int i = 0; i < c->n; i++) c->p[i].seen = false;
   for (int i = 0; i < n; i++) {
-    int ag = core_agent(r[i].path, r[i].args), own = 0;
+    int ag = r[i].agent, own = 0; bool inside = false;
     if (!ag) {
       const Raw *x = &r[i];
       for (int d = 0; d < 64 && x->ppid > 1; d++) {
         const Raw *up = find(r, n, x->ppid);
         if (!up || up == x) break;
-        int ua = core_agent(up->path, up->args);
+        int ua = up->agent;
         if (ua) {
-          // Commands go through a shell. Processes started directly are usually MCP servers: Claude waits on them, so leave them alone.
-          bool cmd = core_shell(x->path) || (ua == AGENT_CODEX && !has_mcp(x->args));
-          own = cmd ? ua : 0; break;
+          // Commands go through a shell. Processes started directly are usually MCP servers: the agent waits on them, so leave them alone.
+          bool cmd = x->shell || (!x->mcp && (agent_direct(ua) || (agent_marks(ua) && x->mark == ua)));
+          own = cmd ? ua : 0; inside = true; break;
         }
         x = up;
       }
+      // No agent above it: it runs inside an editor, or its parent is gone. Then its environment tells who started it.
+      if (!inside && !r[i].mcp) own = r[i].mark;
     }
     int k = -1;
     for (int j = 0; j < c->n; j++) if (c->p[j].pid == r[i].pid && c->p[j].start == r[i].start) { k = j; break; }
@@ -115,8 +126,8 @@ void core_update(Core *c, const Raw *r, int n) {
     Proc *p = &c->p[k];
     p->seen = true; p->ppid = r[i].ppid; p->mem = r[i].mem; p->stopped = r[i].stopped; p->agent = ag;
     if (own) p->owner = own;                      // if its parent dies, we still know whose it is
-    if (ag || core_protected(r[i].path)) p->agent = ag ? ag : -1;
-    core_label(r[i].path, r[i].args, p->label, sizeof p->label);
+    if (!ag && r[i].safe) p->agent = -1;
+    memcpy(p->label, r[i].label, sizeof p->label);
   }
   int w = 0; for (int i = 0; i < c->n; i++) if (c->p[i].seen) { if (w != i) c->p[w] = c->p[i]; w++; }
   c->n = w;

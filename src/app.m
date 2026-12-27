@@ -37,14 +37,18 @@ static void logLine(NSString *s) {
 }
 
 // List of what we slowed/paused. If Headroom crashes, the next launch puts everything back to normal.
+static bool hold;   // true while a batch that is already written down is being carried out
 static void saveState(void) {
+  static NSString *last;
+  if (hold) return;
   NSMutableString *s = [NSMutableString string];
   for (int i = 0; i < core.n; i++) {
     Proc *p = &core.p[i];
-    if (p->paused) [s appendFormat:@"P %d %llu\n", p->pid, (unsigned long long)p->start];
-    if (p->slowed) [s appendFormat:@"S %d %llu\n", p->pid, (unsigned long long)p->start];
+    if (p->paused || p->plan == 'P') [s appendFormat:@"P %d %llu\n", p->pid, (unsigned long long)p->start];
+    if (p->slowed || p->plan == 'S') [s appendFormat:@"S %d %llu\n", p->pid, (unsigned long long)p->start];
   }
-  [s writeToFile:stateFile() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+  if (last && [s isEqualToString:last]) return;   // nothing new, so leave the disk alone
+  if ([s writeToFile:stateFile() atomically:YES encoding:NSUTF8StringEncoding error:NULL]) last = [s copy];
 }
 static void recoverState(void) {
   NSString *s = [NSString stringWithContentsOfFile:stateFile() encoding:NSUTF8StringEncoding error:NULL];
@@ -113,8 +117,9 @@ static void appIcon(double S) {   // app icon, drawn on a 512 x 512 canvas
   [k drawInBezierPath:[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(209, 209, 94, 94)] relativeCenterPosition:NSMakePoint(-.3, .4)];
 }
 static int writeIcons(NSString *dir) {
-  static const int px[] = {16, 32, 32, 64, 128, 256, 256, 512, 512, 1024}; static const char *nm[] = {"16x16", "16x16@2x", "32x32", "32x32@2x", "128x128", "128x128@2x", "256x256", "256x256@2x", "512x512", "512x512@2x"};
-  for (int i = 0; i < 10; i++) {
+  // Larger sizes would make the app several times bigger, and Finder scales these well.
+  static const int px[] = {16, 32, 64, 128, 256}; static const char *nm[] = {"16x16", "16x16@2x", "32x32@2x", "128x128", "128x128@2x"};
+  for (int i = 0; i < 5; i++) {
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:px[i] pixelsHigh:px[i] bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     NSGraphicsContext *c = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep]; if (!c) return 1;
     [NSGraphicsContext saveGraphicsState]; [NSGraphicsContext setCurrentContext:c]; appIcon(px[i]); [NSGraphicsContext restoreGraphicsState];
@@ -128,7 +133,7 @@ static int writeIcons(NSString *dir) {
 @end
 
 @implementation Headroom {
-  NSStatusItem *item; NSMenu *menu;
+  NSStatusItem *item; NSMenu *menu; NSTimer *timer; dispatch_source_t pressure;
   Mem mem; int iconKind, iconPct; BOOL menuOpen; double offUntil, lastStuck, lastObs, lastScan; BOOL notify;
 }
 
@@ -136,20 +141,36 @@ static int writeIcons(NSString *dir) {
   (void)n;
   [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
   NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-  [d registerDefaults:@{@"mode": @2, @"sensitivity": @1, @"claude": @YES, @"codex": @YES, @"notify": @NO}];
+  NSMutableDictionary *first = [@{@"mode": @2, @"sensitivity": @1, @"notify": @NO} mutableCopy];
+  for (int i = 1; i < AGENT_COUNT; i++) first[@(agent_key(i))] = @YES;
+  [d registerDefaults:first];
   [self loadSettings];
   lastStuck = lastObs = -1e9; iconKind = -1; mem = mac_memory();
-  item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+  [self place];
+  item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength]; [item setAutosaveName:@"Headroom"];
   menu = [[NSMenu alloc] init]; [menu setDelegate:self]; [menu setAutoenablesItems:NO]; [item setMenu:menu];
   lastScan = -1e9;
   logLine(@"Headroom started");
   [self updateIcon];
   [self next:1];
+  // macOS wakes us the moment memory pressure changes, so the timer can be slow while nothing is going on.
+  pressure = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0, DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, dispatch_get_main_queue());
+  if (pressure) { dispatch_source_set_event_handler(pressure, ^{ [self->timer setFireDate:[NSDate date]]; }); dispatch_resume(pressure); }
+}
+// The first time, puts the ring just to the right of the keyboard menu, or else next to Wi-Fi, ahead of other apps.
+// Positions count from the right edge of the screen. After that macOS remembers wherever the user drags it.
+- (void)place {
+  NSString *key = @"NSStatusItem Preferred Position Headroom"; NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+  if ([d objectForKey:key]) return;
+  id kb = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("NSStatusItem Preferred Position Item-0"), CFSTR("com.apple.TextInputMenuAgent")));
+  id wifi = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("NSStatusItem Preferred Position WiFi"), CFSTR("com.apple.controlcenter")));
+  double at = [kb isKindOfClass:[NSNumber class]] ? [kb doubleValue] - 1 : [wifi isKindOfClass:[NSNumber class]] ? [wifi doubleValue] + 1 : 0;
+  if (at > 0) [d setDouble:at forKey:key];
 }
 - (void)next:(double)s {
-  NSTimer *t = [NSTimer timerWithTimeInterval:s target:self selector:@selector(tick:) userInfo:nil repeats:NO];
-  [t setTolerance:s * 0.3];   // lets macOS group wakeups to save battery
-  [[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
+  timer = [NSTimer timerWithTimeInterval:s target:self selector:@selector(tick:) userInfo:nil repeats:NO];
+  [timer setTolerance:s * 0.3];   // lets macOS group wakeups to save battery
+  [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
 }
 - (void)applicationWillTerminate:(NSNotification *)n { (void)n; releaseAll(); logLine(@"Headroom quit, everything is back to normal"); }
 
@@ -158,7 +179,8 @@ static int writeIcons(NSString *dir) {
   NSInteger m = [d integerForKey:@"mode"]; core.mode = m == 2 ? MODE_FULL : m == 1 ? MODE_SLOW : MODE_OBSERVE;
   NSInteger s = [d integerForKey:@"sensitivity"];
   core.tight = s == 0 ? 30 : s == 2 ? 12 : 20; core.crit = s == 0 ? 15 : s == 2 ? 6 : 10;
-  core.watch[1] = [d boolForKey:@"claude"]; core.watch[2] = [d boolForKey:@"codex"]; notify = [d boolForKey:@"notify"];
+  for (int i = 1; i < AGENT_COUNT; i++) core.watch[i] = [d boolForKey:@(agent_key(i))];
+  notify = [d boolForKey:@"notify"];
 }
 
 - (void)say:(NSString *)title text:(NSString *)text {
@@ -176,11 +198,12 @@ static int writeIcons(NSString *dir) {
 - (void)tick:(NSTimer *)t {
   (void)t;
   @autoreleasepool { [self work]; }
-  // Calm: one reading every 3 s. As soon as there is work to do: every second.
-  [self next:[self calm] && !menuOpen ? 3 : 1];
+  // Calm: one reading every 3 s, or 6 s if no agent is running anything. When memory is tight: every second, if there is anything to act on.
+  BOOL busy = NO; for (int i = 0; i < core.n && !busy; i++) busy = core_candidate(&core, &core.p[i]);
+  [self next:menuOpen ? 1 : [self calm] ? (busy ? 3 : 6) : busy ? 1 : 3];
 }
 - (BOOL)calm {
-  if (core.state || mem.level > 1 || mem.avail <= core.tight + 20) return NO;
+  if (core.state || mem.level > 1 || mem.avail <= core.tight + 15) return NO;   // core_decide does nothing above this
   for (int i = 0; i < core.n; i++) if (core.p[i].paused || core.p[i].slowed) return NO;
   return YES;
 }
@@ -191,11 +214,16 @@ static int writeIcons(NSString *dir) {
   if (offUntil > 0 && now >= offUntil) { offUntil = 0; logLine(@"Headroom is back on"); }
   mem = mac_memory();
   // While there is enough memory, processes are not checked (only now and then, to know who started whom).
-  if (![self calm] || menuOpen || now - lastScan >= 15) [self scan];
+  if (![self calm] || menuOpen || now - lastScan >= 15) [self scan:![self calm] || menuOpen];
   if (offUntil > 0) { [self updateIcon]; return; }
 
   static Action a[MAX_PROC * 2];
   int k = core_decide(&core, mem, now, a, MAX_PROC * 2);
+  // Write the whole plan down once, before touching anything, so a crash in the middle leaves nothing paused for good.
+  if (k && core.mode != MODE_OBSERVE) {
+    for (int i = 0; i < k; i++) if (a[i].kind == ACT_SLOW || a[i].kind == ACT_PAUSE) core.p[a[i].idx].plan = a[i].kind == ACT_SLOW ? 'S' : 'P';
+    saveState(); hold = true;
+  }
   NSMutableArray *would = [NSMutableArray array], *paused = [NSMutableArray array];
   for (int i = 0; i < k; i++) {
     Proc *p = &core.p[a[i].idx];
@@ -209,6 +237,7 @@ static int writeIcons(NSString *dir) {
       case ACT_RESUME: if (doResume(p, 4)) logLine([@"Resumed " stringByAppendingString:what]); break;
     }
   }
+  if (hold) { hold = false; for (int i = 0; i < core.n; i++) core.p[i].plan = 0; saveState(); }
   if ([would count] && now - lastObs > 300) {
     lastObs = now;
     [self say:@"Memory is critical" text:[NSString stringWithFormat:@"Test mode: I would now pause %@.", [would componentsJoinedByString:@", "]]];
@@ -221,8 +250,10 @@ static int writeIcons(NSString *dir) {
   [self updateIcon];
 }
 
-- (void)scan {
+- (void)scan:(BOOL)sizes {
   int n = mac_list(raw, MAX_RAW); core_update(&core, raw, n); lastScan = nowT();
+  if (!sizes) return;   // sizes matter only when we may act or someone is looking
+  for (int i = 0; i < core.n; i++) if (core_candidate(&core, &core.p[i])) core.p[i].mem = mac_footprint(core.p[i].pid);
 }
 
 // 0 calm, 1 slowing, 2 paused, 3 off
@@ -230,8 +261,8 @@ static int writeIcons(NSString *dir) {
   int k = core.state;
   for (int i = 0; i < core.n; i++) { if (core.p[i].paused) k = 2; else if (core.p[i].slowed && k < 1) k = 1; }
   if (offUntil > 0) k = 3;
-  int pct = mem.total ? (int)(100.0 * (double)mem.used / (double)mem.total) / 4 * 4 : 0;   // redraw only every 4%
-  if (k == iconKind && pct == iconPct) return;
+  int pct = mem.total ? (int)(100.0 * (double)mem.used / (double)mem.total) : 0;
+  if (k == iconKind && abs(pct - iconPct) < 4) return;   // redraw only when the difference is visible
   iconKind = k; iconPct = pct;
   NSImage *im = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
     (void)r;
@@ -288,7 +319,7 @@ static int writeIcons(NSString *dir) {
 
 - (void)menuNeedsUpdate:(NSMenu *)m {
   if (m != menu) return;
-  mem = mac_memory(); [self scan];
+  mem = mac_memory(); [self scan:YES];
   [menu removeAllItems];
   [self add:[self headline] to:menu sel:NULL obj:nil];
   if (offUntil > 0) [self add:[NSString stringWithFormat:@"Off for %d more min", (int)((offUntil - nowT()) / 60) + 1] to:menu sel:NULL obj:nil];
@@ -302,11 +333,12 @@ static int writeIcons(NSString *dir) {
   for (int i = 0; i < core.n; i++) if (core_candidate(&core, &core.p[i]) && (core.p[i].mem >= 50 * MB || core.p[i].paused)) idx[n++] = i;
   for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++)
     if (core.p[idx[b]].mem > core.p[idx[a]].mem) { int t = idx[a]; idx[a] = idx[b]; idx[b] = t; }
-  if (!n) [self add:@"Claude and Codex are not running anything heavy" to:menu sel:NULL obj:nil];
+  if (!n) [self add:@"Your AI agents are not running anything heavy" to:menu sel:NULL obj:nil];
   for (int a = 0; a < n && a < 12; a++) {
     Proc *p = &core.p[idx[a]];
     NSArray *o = @[@(p->pid), @(p->start)];
     NSMenu *x = [self sub:label(p) of:menu]; NSMenuItem *top = [menu itemAtIndex:[menu numberOfItems] - 1]; [top setRepresentedObject:o]; [self dress:top as:p];
+    [self add:[@"Started by " stringByAppendingString:p->owner == AGENT_OTHER ? @"an AI agent" : @(agent_title(p->owner))] to:x sel:NULL obj:nil];
     if (p->paused) [self add:@"Resume" to:x sel:@selector(resumeOne:) obj:o]; else [self add:@"Pause" to:x sel:@selector(pauseOne:) obj:o];
     [[self add:@"Leave this process alone" to:x sel:@selector(handsOff:) obj:o] setState:p->handsoff ? NSControlStateValueOn : NSControlStateValueOff];
     [x addItem:[NSMenuItem separatorItem]];
@@ -322,7 +354,8 @@ static int writeIcons(NSString *dir) {
   [s addItem:[NSMenuItem separatorItem]];
   [self choice:@"sensitivity" names:@[@"React early", @"React normally", @"React late"] in:s];
   [s addItem:[NSMenuItem separatorItem]];
-  [self toggle:@"claude" name:@"Watch Claude" in:s]; [self toggle:@"codex" name:@"Watch Codex" in:s];
+  NSMenu *w = [self sub:@"AI agents to watch" of:s];
+  for (int i = 1; i < AGENT_COUNT; i++) [self toggle:@(agent_key(i)) name:@(agent_title(i)) in:w];
   [s addItem:[NSMenuItem separatorItem]];
   [self toggle:@"notify" name:@"Notify me about pauses" in:s];
   [[self add:@"Start at login" to:s sel:@selector(flipLogin:) obj:nil]
@@ -363,8 +396,8 @@ static int writeIcons(NSString *dir) {
   if (offUntil > 0) offUntil = 0; else { offUntil = nowT() + 3600; releaseAll(); }
   logLine(offUntil > 0 ? @"Off for 1 hour" : @"Headroom is back on"); [self updateIcon];
 }
-- (void)applySettings { NSInteger old = core.mode; bool a = core.watch[1], b = core.watch[2]; [self loadSettings];
-  if ((NSInteger)core.mode != old || a != core.watch[1] || b != core.watch[2]) releaseAll(); [self updateIcon]; }
+- (void)applySettings { NSInteger old = core.mode; bool was[AGENT_COUNT]; memcpy(was, core.watch, sizeof was); [self loadSettings];
+  if ((NSInteger)core.mode != old || memcmp(was, core.watch, sizeof was)) releaseAll(); [self updateIcon]; }
 - (void)goAuto:(id)x { (void)x; [[NSUserDefaults standardUserDefaults] setInteger:2 forKey:@"mode"]; [self applySettings]; logLine(@"Automatic mode on"); }
 - (void)setChoice:(NSMenuItem *)i { NSArray *o = [i representedObject]; [[NSUserDefaults standardUserDefaults] setInteger:[o[1] integerValue] forKey:o[0]]; [self applySettings]; }
 - (void)flip:(NSMenuItem *)i { NSUserDefaults *d = [NSUserDefaults standardUserDefaults]; NSString *k = [i representedObject]; [d setBool:![d boolForKey:k] forKey:k]; [self applySettings]; }
@@ -401,7 +434,7 @@ static int selfTest(void) {
   bool s = false; uint64_t st = mac_start(pid, &s);
   CHECK(st > 0 && !s, "recognizing a process");
   int n = mac_list(raw, MAX_RAW), f = -1; for (int i = 0; i < n; i++) if (raw[i].pid == pid) f = i;
-  CHECK(f >= 0 && !strcmp(raw[f].path, "/bin/sleep") && strstr(raw[f].args, "\n30") && raw[f].mem > 0, "listing processes");
+  CHECK(f >= 0 && !strcmp(raw[f].label, "sleep") && raw[f].ppid == getpid() && mac_footprint(pid) > 0, "listing processes");
   CHECK(mac_slow(pid, st, true), "slowing down"); CHECK(mac_slow(pid, st, false), "restoring speed");
   CHECK(!mac_signal(pid, st + 1, SIGSTOP), "protection against the wrong process");
   mac_signal(pid, st, SIGSTOP); usleep(300000); mac_start(pid, &s); CHECK(s, "pausing");

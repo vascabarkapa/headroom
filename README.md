@@ -15,12 +15,12 @@ Headroom sits in your menu bar and handles it for you. When memory runs low, it 
 - **It works on its own.** Install it once, and it steps in only when memory gets tight.
 - **Work is paused, not lost.** Headroom never quits anything by itself. That choice is always yours.
 - **It leaves your apps alone.** Your browser, your editor and the agents themselves are not touched, only the heavy work the agents start.
-- **It's tiny.** The whole app is just over 1 MB.
+- **It's tiny and light.** The whole app is under 300 KB, and it uses almost no processor time while memory is fine.
 - **It's private.** Headroom never connects to the internet. There is no account and no tracking.
 
 ## One look tells you everything
 
-The ring in your menu bar fills up as your memory does.
+The ring in your menu bar fills up as your memory does. It sits next to the system icons, and you can move it by holding ⌘ and dragging.
 
 | Ring | What it means |
 |---|---|
@@ -40,7 +40,15 @@ Click the ring to see what your agents are running and how much memory each item
 
 ## Works with
 
-Claude and Codex, on any Mac with macOS 12 or later.
+All the well-known AI coding agents:
+
+Claude, Codex, Gemini CLI, GitHub Copilot, Cursor, Antigravity, OpenCode, Amp, Qwen Code, Kimi, Grok, Kiro CLI, Droid, Goose, Aider, Cline, Kilo Code, Crush, Pi, Junie, Augment, Continue, OpenHands, Mistral Vibe and Trae.
+
+In editors like Cursor and VS Code, Headroom only manages what the agent runs, not what you type in the terminal yourself. You can turn off any agent in Settings.
+
+Is yours missing or not recognized? [Tell us](https://github.com/vascabarkapa/headroom/issues) and we'll add it.
+
+Headroom runs on any Mac with macOS 12 or later.
 
 ## Get Headroom
 

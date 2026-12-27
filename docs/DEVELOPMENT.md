@@ -36,14 +36,23 @@ The thresholds below apply to the "React normally" setting.
 
 - It only touches processes larger than 100 MB that an agent started to run a command, such as tests, builds, scripts or browsers.
 - It does not touch the agents themselves, their MCP servers, system processes, apps from `/Applications`, databases, Docker, git or ssh.
-- While there is enough memory, it only reads the memory state every 3 seconds and looks at processes every 15 seconds. When memory gets tight, it checks every second.
+- While there is enough memory, it only reads the memory state, every 6 seconds, or every 3 if an agent is running something, and looks at processes every 15 seconds. When memory gets tight, it checks every second. macOS also wakes it as soon as memory pressure changes.
+- A process is examined once, when it first appears. Its memory use is read only if an agent started it and memory is getting tight, or while the menu is open.
 - Before every action it checks that this is still the same process. The list of paused processes is kept on disk, so after a crash the app resumes them the next time it starts.
+
+## How it recognizes agents
+
+1. **By program.** It looks for an agent among the parents of each process, by program name or path. Commands an agent runs through a shell count as its work. Processes it starts directly are usually MCP servers, so they are left alone unless the agent is known to work without a shell.
+2. **By environment.** If no parent is an agent, as in editors, or if the parent has already quit, it checks whether the process has a variable that agents set on the commands they run, such as `CLAUDECODE`, `CURSOR_AGENT` or `AI_AGENT`. Only the agent's identity is kept, nothing else from the environment.
+
+To add an agent, add an id in `src/core.h`, a row in `src/agents.c` and a line in `tests/test_core.c`.
 
 ## Files
 
 | File | What is in it |
 |---|---|
 | `src/core.c`, `src/core.h` | the logic: whose process it is and when to slow, pause and resume it; no macOS calls |
+| `src/agents.c` | the list of known AI agents and how to recognize them |
 | `src/mac.c`, `src/mac.h` | reading memory and processes, slowing down and signals |
 | `src/app.m` | icon, menu, settings and log |
 | `src/Info.plist` | app details and version |
