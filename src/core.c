@@ -51,14 +51,14 @@ bool core_protected(const char *path) {
     "limactl", "ssh", "sshd", "ssh-agent", "git", "sudo", "tmux", "screen", "launchd", 0};
   const char *b = base(path);
   if (in(b, l) || starts(b, "com.docker") || starts(b, "qemu-system") || core_shell(path)) return true;
-  if (strstr(path, "/Contents/Developer/")) return false;   // Xcode alati (clang, swiftc...)
+  if (strstr(path, "/Contents/Developer/")) return false;   // Xcode tools (clang, swiftc...)
   return starts(path, "/System/") || strstr(path, "/Applications/") != NULL;
 }
 
 void core_label(const char *path, const char *args, char *out, int n) {
   const char *b = base(path); char a[1024], tool[1024] = "";
   arg(args, 0, a, sizeof a);
-  if (strchr(a, '(') && a[0] != '/') { snprintf(out, n, "%s", a); return; }   // npr. "node (vitest 3)"
+  if (strchr(a, '(') && a[0] != '/') { snprintf(out, n, "%s", a); return; }   // e.g. "node (vitest 3)"
   static const char *const rt[] = {"node", "bun", "deno", "ruby", "java", 0};
   if (in(b, rt) || !strncasecmp(b, "python", 6)) {
     for (int k = 1; k < 24 && arg(args, k, a, sizeof a); k++) {
@@ -86,7 +86,7 @@ static bool has_mcp(const char *s) {
 static int cmp_raw(const void *a, const void *b) { return ((const Raw *)a)->pid - ((const Raw *)b)->pid; }
 static const Raw *find(const Raw *r, int n, int pid) { Raw k; k.pid = pid; return bsearch(&k, r, n, sizeof *r, cmp_raw); }
 
-// r mora biti sortiran po pid-u.
+// r must be sorted by pid.
 void core_update(Core *c, const Raw *r, int n) {
   for (int i = 0; i < c->n; i++) c->p[i].seen = false;
   for (int i = 0; i < n; i++) {
@@ -98,7 +98,7 @@ void core_update(Core *c, const Raw *r, int n) {
         if (!up || up == x) break;
         int ua = core_agent(up->path, up->args);
         if (ua) {
-          // Komande idu kroz shell. Procesi pokrenuti direktno su obično MCP serveri: njih Claude čeka, ne diramo ih.
+          // Commands go through a shell. Processes started directly are usually MCP servers: Claude waits on them, so leave them alone.
           bool cmd = core_shell(x->path) || (ua == AGENT_CODEX && !has_mcp(x->args));
           own = cmd ? ua : 0; break;
         }
@@ -114,7 +114,7 @@ void core_update(Core *c, const Raw *r, int n) {
     }
     Proc *p = &c->p[k];
     p->seen = true; p->ppid = r[i].ppid; p->mem = r[i].mem; p->stopped = r[i].stopped; p->agent = ag;
-    if (own) p->owner = own;                      // ako mu roditelj umre, i dalje znamo čiji je
+    if (own) p->owner = own;                      // if its parent dies, we still know whose it is
     if (ag || core_protected(r[i].path)) p->agent = ag ? ag : -1;
     core_label(r[i].path, r[i].args, p->label, sizeof p->label);
   }
@@ -126,7 +126,7 @@ bool core_candidate(const Core *c, const Proc *p) { return p->owner > 0 && c->wa
 
 int core_decide(Core *c, Mem m, double now, Action *out, int max) {
   int k = 0;
-  // Koliko brzo memorija nestaje (% u sekundi), da reagujemo pre nego što zagusti.
+  // How fast memory is disappearing (% per second), so we react before it gets tight.
   if (c->lastT >= 0 && now > c->lastT) {
     double s = (m.avail - c->lastAvail) / (now - c->lastT);
     c->slope = 0.5 * c->slope + 0.5 * s;
@@ -143,13 +143,13 @@ int core_decide(Core *c, Mem m, double now, Action *out, int max) {
   int run[MAX_PROC], nr = 0, paused = 0, oldest = -1; bool anySlow = false;
   for (int i = 0; i < c->n; i++) {
     Proc *p = &c->p[i];
-    if (p->paused && !p->stopped && now - p->pausedAt > 3) p->paused = p->manual = false;  // neko drugi ga je nastavio
+    if (p->paused && !p->stopped && now - p->pausedAt > 3) p->paused = p->manual = false;  // someone else resumed it
     if (p->slowed) anySlow = true;
     if (p->paused) { if (!p->manual) { paused++; if (oldest < 0 || p->pausedAt < c->p[oldest].pausedAt) oldest = i; } continue; }
     if (core_candidate(c, p) && !p->handsoff && !p->stopped && p->mem >= MIN_ACT) run[nr++] = i;
   }
   c->stuck = false;
-  // Nastavljen proces vraća svoju memoriju sa diska, pa mora da ima mesta za nju.
+  // A resumed process brings its memory back from disk, so there must be room for it.
   bool room = oldest >= 0 && (!m.total || m.avail - 65.0 * (double)c->p[oldest].mem / (double)m.total > c->crit + 3);
 
   if (st == 0) {
@@ -159,7 +159,7 @@ int core_decide(Core *c, Mem m, double now, Action *out, int max) {
     } else if (held >= 10) {
       for (int i = 0; i < c->n; i++) {
         c->p[i].obsSlow = c->p[i].obsPause = false;
-        // deca nasleđuju usporenje, zato vraćamo sve
+        // children inherit the slowdown, so restore everything
         if (anySlow && c->p[i].owner && k < max) out[k++] = (Action){ACT_UNSLOW, i};
       }
     }
@@ -175,7 +175,7 @@ int core_decide(Core *c, Mem m, double now, Action *out, int max) {
     }
     if (st == 2 && (left > 1 || held >= 2) && big >= 0 && k < max) { c->p[big].obsPause = true; out[k++] = (Action){ACT_PAUSE, big}; }
   } else {
-    // Kad su neki pauzirani, preostali rade punom brzinom: što pre završe, pre se memorija oslobodi.
+    // When some are paused, the rest run at full speed: the sooner they finish, the sooner memory frees up.
     for (int j = 0; j < nr; j++) if (c->p[run[j]].slowed != (paused == 0) && k < max)
       out[k++] = (Action){paused ? ACT_UNSLOW : ACT_SLOW, run[j]};
   }
@@ -186,8 +186,8 @@ int core_decide(Core *c, Mem m, double now, Action *out, int max) {
     for (int a = 0; a < nv; a++) for (int b = a + 1; b < nv; b++)
       if (c->p[v[b]].resumedAt > c->p[v[a]].resumedAt ||
           (c->p[v[b]].resumedAt == c->p[v[a]].resumedAt && c->p[v[b]].mem > c->p[v[a]].mem)) { int t = v[a]; v[a] = v[b]; v[b] = t; }
-    // Prvi put najteža polovina, posle jedan po jedan (poslednji nastavljen ide prvi, da raniji završe).
-    // Poslednji koji radi dobija malo više vremena da sam završi.
+    // First the heaviest half, then one at a time (the last resumed goes first, so the earlier ones can finish).
+    // The last one running gets a little more time to finish by itself.
     int take = nr > 1 ? (paused ? 1 : (nr + 1) / 2) : (held >= 2 ? 1 : 0);
     if (nr > 1 && take >= nr) take = nr - 1;
     for (int a = 0; a < take && a < nv && k < max; a++) { out[k++] = (Action){ACT_PAUSE, v[a]}; c->lastPause = now; }
@@ -196,9 +196,9 @@ int core_decide(Core *c, Mem m, double now, Action *out, int max) {
   if (oldest >= 0 && now - c->lastPause >= 5) {
     double w = now - c->p[oldest].pausedAt;
     bool go = false;
-    if (st == 1 && nr == 0 && now - c->lastResume >= 5) go = true;            // niko ne radi: pusti jednog da završi
-    if (st == 1 && room && w >= 75 && now - c->lastResume >= 10) go = true;           // da ne pukne timeout
-    if (st == 2 && nr == 0 && w >= 60) c->stuck = true;                       // ovde treba čovek
+    if (st == 1 && nr == 0 && now - c->lastResume >= 5) go = true;            // nothing is running: let one finish
+    if (st == 1 && room && w >= 75 && now - c->lastResume >= 10) go = true;           // so it does not hit a timeout
+    if (st == 2 && nr == 0 && w >= 60) c->stuck = true;                       // this needs a person
     if (go && k < max) { out[k++] = (Action){ACT_RESUME, oldest}; c->lastResume = now; }
   }
   return k;

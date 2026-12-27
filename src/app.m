@@ -12,8 +12,6 @@ static Core core;
 static Raw raw[MAX_RAW];
 static volatile sig_atomic_t gotTerm;
 static void onTerm(int s) { (void)s; gotTerm = 1; }
-static bool english;   // jezik: prati Mac, a može i ručno u podešavanjima
-#define L(sr, en) (english ? (en) : (sr))
 static double nowT(void) { return [[NSProcessInfo processInfo] systemUptime]; }
 static NSString *gb(uint64_t b) {
   double g = (double)b / (1024.0 * (double)MB);
@@ -25,8 +23,8 @@ static NSString *supportDir(void) {
   [[NSFileManager defaultManager] createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:NULL];
   return d;
 }
-static NSString *stateFile(void) { return [supportDir() stringByAppendingPathComponent:@"zahvati.txt"]; }
-static NSString *stateName(void) { return core.state == 2 ? L(@"kritično", @"critical") : core.state == 1 ? L(@"tesno", @"tight") : L(@"u redu", @"OK"); }
+static NSString *stateFile(void) { return [supportDir() stringByAppendingPathComponent:@"actions.txt"]; }
+static NSString *stateName(void) { return core.state == 2 ? @"critical" : core.state == 1 ? @"tight" : @"OK"; }
 static NSString *logFile(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/Headroom.log"]; }
 
 static void logLine(NSString *s) {
@@ -36,7 +34,7 @@ static void logLine(NSString *s) {
   if (h) { fprintf(h, "%s  %s\n", [[f stringFromDate:[NSDate date]] UTF8String], [s UTF8String]); fclose(h); }
 }
 
-// Spisak onoga što smo usporili/pauzirali. Ako se Headroom sruši, pri sledećem pokretanju sve vraća u normalu.
+// List of what we slowed/paused. If Headroom crashes, the next launch puts everything back to normal.
 static void saveState(void) {
   NSMutableString *s = [NSMutableString string];
   for (int i = 0; i < core.n; i++) {
@@ -51,7 +49,7 @@ static void recoverState(void) {
   for (NSString *l in [s componentsSeparatedByString:@"\n"]) {
     char k; int pid; unsigned long long st;
     if (sscanf([l UTF8String], "%c %d %llu", &k, &pid, &st) != 3) continue;
-    if (k == 'P' && mac_signal(pid, st, SIGCONT)) logLine([NSString stringWithFormat:@"Oporavak: nastavljen %d", pid]);
+    if (k == 'P' && mac_signal(pid, st, SIGCONT)) logLine([NSString stringWithFormat:@"Recovery: resumed %d", pid]);
     if (k == 'S') mac_slow(pid, st, false);
   }
   [@"" writeToFile:stateFile() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
@@ -65,7 +63,7 @@ static bool doSlow(Proc *p, bool on) {
 }
 static bool doPause(Proc *p, bool manual) {
   if (p->paused) { p->manual = p->manual || manual; return true; }
-  p->paused = true; p->manual = manual; p->pausedAt = nowT(); saveState();   // prvo zapiši, pa tek onda pauziraj
+  p->paused = true; p->manual = manual; p->pausedAt = nowT(); saveState();   // write it down first, only then pause
   bool ok = mac_signal(p->pid, p->start, SIGSTOP);
   if (!ok) { p->paused = p->manual = false; saveState(); }
   return ok;
@@ -86,7 +84,7 @@ static void releaseAll(void) {
   saveState();
 }
 
-// Ikonica: prsten se puni memorijom, a sredina pokazuje šta Headroom radi (tačka, crta, pauza).
+// Icon: the ring fills with used memory, and the center shows what Headroom is doing (dot, dash, pause).
 static NSColor *rgb(int h) { return [NSColor colorWithSRGBRed:((h >> 16) & 255) / 255.0 green:((h >> 8) & 255) / 255.0 blue:(h & 255) / 255.0 alpha:1]; }
 static NSColor *stateColor(int k) { return k == 0 ? [NSColor systemGreenColor] : k == 1 ? [NSColor systemOrangeColor] : k == 2 ? [NSColor systemRedColor] : [NSColor grayColor]; }
 static void ring(double cx, double cy, double r, double w, double part, NSColor *c) {
@@ -94,12 +92,12 @@ static void ring(double cx, double cy, double r, double w, double part, NSColor 
   [p appendBezierPathWithArcWithCenter:NSMakePoint(cx, cy) radius:r startAngle:90 endAngle:90 - 360 * MIN(part, .9999) clockwise:YES];
   [p setLineWidth:w]; [p setLineCapStyle:NSRoundLineCapStyle]; [c setStroke]; [p stroke];
 }
-static void glyph(double cx, double cy, double u, int k) {   // u je 1/36 širine ikonice
+static void glyph(double cx, double cy, double u, int k) {   // u is 1/36 of the icon width
   if (k == 1) [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(cx - 6.5 * u, cy - 2 * u, 13 * u, 4 * u) xRadius:2 * u yRadius:2 * u] fill];
   else if (k == 2) for (int i = 0; i < 2; i++) [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(cx + (i ? 1.6 : -5.6) * u, cy - 6.2 * u, 4 * u, 12.4 * u) xRadius:1.6 * u yRadius:1.6 * u] fill];
   else if (k == 0) [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - 5 * u, cy - 5 * u, 10 * u, 10 * u)] fill];
 }
-static void appIcon(double S) {   // ikonica aplikacije, nacrtana u polju 512 x 512
+static void appIcon(double S) {   // app icon, drawn on a 512 x 512 canvas
   NSAffineTransform *t = [NSAffineTransform transform]; [t scaleBy:S / 512]; [t concat];
   NSBezierPath *b = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(50, 50, 412, 412) xRadius:94 yRadius:94];
   NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:rgb(0x3F5FAE), 0.0, rgb(0x14203A), 0.55, rgb(0x0A1226), 1.0, nil];
@@ -129,39 +127,36 @@ static int writeIcons(NSString *dir) {
 
 @implementation Headroom {
   NSStatusItem *item; NSMenu *menu;
-  Mem mem; int iconKind, iconPct; bool iconEnglish; BOOL menuOpen; double offUntil, lastStuck, lastObs, lastScan; BOOL notify;
+  Mem mem; int iconKind, iconPct; BOOL menuOpen; double offUntil, lastStuck, lastObs, lastScan; BOOL notify;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
   (void)n;
   [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
   NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-  [d registerDefaults:@{@"rezim": @2, @"osetljivost": @1, @"claude": @YES, @"codex": @YES, @"javljaj": @NO, @"jezik": @0}];
+  [d registerDefaults:@{@"mode": @2, @"sensitivity": @1, @"claude": @YES, @"codex": @YES, @"notify": @NO}];
   [self loadSettings];
   lastStuck = lastObs = -1e9; iconKind = -1; mem = mac_memory();
   item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
   menu = [[NSMenu alloc] init]; [menu setDelegate:self]; [menu setAutoenablesItems:NO]; [item setMenu:menu];
   lastScan = -1e9;
-  logLine(L(@"Headroom pokrenut", @"Headroom started"));
+  logLine(@"Headroom started");
   [self updateIcon];
   [self next:1];
 }
 - (void)next:(double)s {
   NSTimer *t = [NSTimer timerWithTimeInterval:s target:self selector:@selector(tick:) userInfo:nil repeats:NO];
-  [t setTolerance:s * 0.3];   // macOS sme da spoji buđenja i tako čuva bateriju
+  [t setTolerance:s * 0.3];   // lets macOS group wakeups to save battery
   [[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
 }
-- (void)applicationWillTerminate:(NSNotification *)n { (void)n; releaseAll(); logLine(L(@"Headroom je zatvoren, sve je vraćeno u normalu", @"Headroom quit, everything is back to normal")); }
+- (void)applicationWillTerminate:(NSNotification *)n { (void)n; releaseAll(); logLine(@"Headroom quit, everything is back to normal"); }
 
 - (void)loadSettings {
   NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-  NSInteger j = [d integerForKey:@"jezik"];
-  NSString *own = [[NSLocale preferredLanguages] count] ? [[NSLocale preferredLanguages] objectAtIndex:0] : @"en";
-  english = j == 2 || (j == 0 && ![own hasPrefix:@"sr"] && ![own hasPrefix:@"hr"] && ![own hasPrefix:@"bs"]);
-  NSInteger m = [d integerForKey:@"rezim"]; core.mode = m == 2 ? MODE_FULL : m == 1 ? MODE_SLOW : MODE_OBSERVE;
-  NSInteger s = [d integerForKey:@"osetljivost"];
+  NSInteger m = [d integerForKey:@"mode"]; core.mode = m == 2 ? MODE_FULL : m == 1 ? MODE_SLOW : MODE_OBSERVE;
+  NSInteger s = [d integerForKey:@"sensitivity"];
   core.tight = s == 0 ? 30 : s == 2 ? 12 : 20; core.crit = s == 0 ? 15 : s == 2 ? 6 : 10;
-  core.watch[1] = [d boolForKey:@"claude"]; core.watch[2] = [d boolForKey:@"codex"]; notify = [d boolForKey:@"javljaj"];
+  core.watch[1] = [d boolForKey:@"claude"]; core.watch[2] = [d boolForKey:@"codex"]; notify = [d boolForKey:@"notify"];
 }
 
 - (void)say:(NSString *)title text:(NSString *)text {
@@ -179,7 +174,7 @@ static int writeIcons(NSString *dir) {
 - (void)tick:(NSTimer *)t {
   (void)t;
   @autoreleasepool { [self work]; }
-  // Mirno: jedno čitanje na 3 s. Čim ima posla: svake sekunde.
+  // Calm: one reading every 3 s. As soon as there is work to do: every second.
   [self next:[self calm] && !menuOpen ? 3 : 1];
 }
 - (BOOL)calm {
@@ -191,9 +186,9 @@ static int writeIcons(NSString *dir) {
   if (gotTerm) { [NSApp terminate:nil]; return; }
   if (menuOpen) [self performSelector:@selector(refreshMenu) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
   double now = nowT();
-  if (offUntil > 0 && now >= offUntil) { offUntil = 0; logLine(L(@"Headroom je ponovo uključen", @"Headroom is back on")); }
+  if (offUntil > 0 && now >= offUntil) { offUntil = 0; logLine(@"Headroom is back on"); }
   mem = mac_memory();
-  // Dok memorije ima, procese ne gledamo (samo povremeno, da znamo ko je koga pokrenuo).
+  // While there is enough memory, processes are not checked (only now and then, to know who started whom).
   if (![self calm] || menuOpen || now - lastScan >= 15) [self scan];
   if (offUntil > 0) { [self updateIcon]; return; }
 
@@ -202,24 +197,24 @@ static int writeIcons(NSString *dir) {
   NSMutableArray *would = [NSMutableArray array], *paused = [NSMutableArray array];
   for (int i = 0; i < k; i++) {
     Proc *p = &core.p[a[i].idx];
-    NSString *what = [NSString stringWithFormat:L(@"%@, %@, slobodno %.0f%% [%d]", @"%@, %@, %.0f%% free [%d]"), label(p), gb(p->mem), mem.avail, p->pid];
-    if (core.mode == MODE_OBSERVE && a[i].kind == ACT_SLOW) { logLine([L(@"Usporio bih ", @"Would slow ") stringByAppendingString:what]); continue; }
-    if (core.mode == MODE_OBSERVE && a[i].kind == ACT_PAUSE) { logLine([L(@"Pauzirao bih ", @"Would pause ") stringByAppendingString:what]); [would addObject:label(p)]; continue; }
+    NSString *what = [NSString stringWithFormat:@"%@, %@, %.0f%% free [%d]", label(p), gb(p->mem), mem.avail, p->pid];
+    if (core.mode == MODE_OBSERVE && a[i].kind == ACT_SLOW) { logLine([@"Would slow " stringByAppendingString:what]); continue; }
+    if (core.mode == MODE_OBSERVE && a[i].kind == ACT_PAUSE) { logLine([@"Would pause " stringByAppendingString:what]); [would addObject:label(p)]; continue; }
     switch (a[i].kind) {
-      case ACT_SLOW: if (doSlow(p, true)) logLine([L(@"Usporen ", @"Slowed ") stringByAppendingString:what]); break;
-      case ACT_UNSLOW: { bool was = p->slowed; if (doSlow(p, false) && was) logLine([L(@"Puna brzina ", @"Full speed ") stringByAppendingString:what]); break; }
-      case ACT_PAUSE: if (doPause(p, false)) { logLine([L(@"Pauziran ", @"Paused ") stringByAppendingString:what]); [paused addObject:label(p)]; } break;
-      case ACT_RESUME: if (doResume(p, 4)) logLine([L(@"Nastavljen ", @"Resumed ") stringByAppendingString:what]); break;
+      case ACT_SLOW: if (doSlow(p, true)) logLine([@"Slowed " stringByAppendingString:what]); break;
+      case ACT_UNSLOW: { bool was = p->slowed; if (doSlow(p, false) && was) logLine([@"Full speed " stringByAppendingString:what]); break; }
+      case ACT_PAUSE: if (doPause(p, false)) { logLine([@"Paused " stringByAppendingString:what]); [paused addObject:label(p)]; } break;
+      case ACT_RESUME: if (doResume(p, 4)) logLine([@"Resumed " stringByAppendingString:what]); break;
     }
   }
   if ([would count] && now - lastObs > 300) {
     lastObs = now;
-    [self say:L(@"Memorija je kritična", @"Memory is critical") text:[NSString stringWithFormat:L(@"Probni režim: sada bih pauzirao %@.", @"Test mode: I would now pause %@."), [would componentsJoinedByString:@", "]]];
+    [self say:@"Memory is critical" text:[NSString stringWithFormat:@"Test mode: I would now pause %@.", [would componentsJoinedByString:@", "]]];
   }
-  if (notify && [paused count]) [self say:L(@"Headroom je pauzirao procese", @"Headroom paused some processes") text:[paused componentsJoinedByString:@", "]];
+  if (notify && [paused count]) [self say:@"Headroom paused some processes" text:[paused componentsJoinedByString:@", "]];
   if (core.stuck && now - lastStuck > 300) {
     lastStuck = now;
-    [self say:L(@"Memorija se ne oslobađa", @"Memory is not freeing up") text:L(@"Teški procesi su pauzirani, ali je i dalje tesno. Klikni na Headroom i izaberi koji da se ugasi.", @"The heavy processes are paused, but memory is still tight. Click Headroom and choose one to quit.")];
+    [self say:@"Memory is not freeing up" text:@"The heavy processes are paused, but memory is still tight. Click Headroom and choose one to quit."];
   }
   [self updateIcon];
 }
@@ -228,14 +223,14 @@ static int writeIcons(NSString *dir) {
   int n = mac_list(raw, MAX_RAW); core_update(&core, raw, n); lastScan = nowT();
 }
 
-// 0 miran, 1 usporava, 2 pauzirano, 3 isključen
+// 0 calm, 1 slowing, 2 paused, 3 off
 - (void)updateIcon {
   int k = core.state;
   for (int i = 0; i < core.n; i++) { if (core.p[i].paused) k = 2; else if (core.p[i].slowed && k < 1) k = 1; }
   if (offUntil > 0) k = 3;
-  int pct = mem.total ? (int)(100.0 * (double)mem.used / (double)mem.total) / 4 * 4 : 0;   // crtamo ponovo tek na 4%
-  if (k == iconKind && pct == iconPct && !english == !iconEnglish) return;
-  iconKind = k; iconPct = pct; iconEnglish = english;
+  int pct = mem.total ? (int)(100.0 * (double)mem.used / (double)mem.total) / 4 * 4 : 0;   // redraw only every 4%
+  if (k == iconKind && pct == iconPct) return;
+  iconKind = k; iconPct = pct;
   NSImage *im = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
     (void)r;
     ring(9, 9, 7, 2.25, 1, [[NSColor labelColor] colorWithAlphaComponent:k == 3 ? .5 : .28]);
@@ -243,13 +238,13 @@ static int writeIcons(NSString *dir) {
     ring(9, 9, 7, 2.25, pct / 100.0, stateColor(k)); [stateColor(k) setFill]; glyph(9, 9, .5, k);
     return YES;
   }];
-  NSString *tip = @[L(@"Headroom: memorija je u redu", @"Headroom: memory is OK"), L(@"Headroom: memorija je tesna", @"Headroom: memory is tight"),
-    L(@"Headroom: kritično ili ima pauziranih procesa", @"Headroom: critical, or some processes are paused"), L(@"Headroom je isključen", @"Headroom is off")][(NSUInteger)k];
+  NSString *tip = @[@"Headroom: memory is OK", @"Headroom: memory is tight",
+    @"Headroom: critical, or some processes are paused", @"Headroom is off"][(NSUInteger)k];
   [im setAccessibilityDescription:tip];
   [[item button] setImage:im]; [[item button] setToolTip:tip];
 }
 
-#pragma mark - Meni
+#pragma mark - Menu
 
 - (NSMenuItem *)add:(NSString *)t to:(NSMenu *)m sel:(SEL)s obj:(id)o {
   NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:t action:s keyEquivalent:@""];
@@ -269,10 +264,10 @@ static int writeIcons(NSString *dir) {
     setState:[[NSUserDefaults standardUserDefaults] boolForKey:key] ? NSControlStateValueOn : NSControlStateValueOff];
 }
 
-- (NSString *)headline { return [NSString stringWithFormat:L(@"Memorija: %@ (%@ od %@)", @"Memory: %@ (%@ of %@)"), stateName(), gb(mem.used), gb(mem.total)]; }
-- (void)dress:(NSMenuItem *)i as:(const Proc *)p {   // znak stanja, ime, pa memorija i stanje u kolonama
+- (NSString *)headline { return [NSString stringWithFormat:@"Memory: %@ (%@ of %@)", stateName(), gb(mem.used), gb(mem.total)]; }
+- (void)dress:(NSMenuItem *)i as:(const Proc *)p {   // status mark, name, then memory and status in columns
   int k = p->paused ? 2 : p->slowed ? 1 : p->handsoff ? 3 : 0;
-  NSString *w = @[L(@"radi", @"running"), L(@"usporen", @"slowed"), L(@"pauziran", @"paused"), L(@"ne diram", @"left alone")][(NSUInteger)k];
+  NSString *w = @[@"running", @"slowed", @"paused", @"left alone"][(NSUInteger)k];
   NSMutableParagraphStyle *st = [[NSMutableParagraphStyle alloc] init];
   [st setTabStops:@[[[NSTextTab alloc] initWithTextAlignment:NSRightTextAlignment location:250 options:@{}], [[NSTextTab alloc] initWithTextAlignment:NSRightTextAlignment location:325 options:@{}]]];
   NSString *nm = label(p); if ([nm length] > 26) nm = [[nm substringToIndex:25] stringByAppendingString:@"…"];
@@ -284,7 +279,7 @@ static int writeIcons(NSString *dir) {
 }
 - (void)menuWillOpen:(NSMenu *)m { if (m == menu) menuOpen = YES; }
 - (void)menuDidClose:(NSMenu *)m { if (m == menu) menuOpen = NO; }
-- (void)refreshMenu {   // dok je meni otvoren, brojevi i stanja idu uživo
+- (void)refreshMenu {   // while the menu is open, numbers and statuses update live
   if ([menu numberOfItems]) [[menu itemAtIndex:0] setTitle:[self headline]];
   for (NSMenuItem *i in [menu itemArray]) if ([i hasSubmenu] && [i representedObject]) { Proc *p = [self from:i]; if (p) [self dress:i as:p]; else [i setEnabled:NO]; }
 }
@@ -294,10 +289,10 @@ static int writeIcons(NSString *dir) {
   mem = mac_memory(); [self scan];
   [menu removeAllItems];
   [self add:[self headline] to:menu sel:NULL obj:nil];
-  if (offUntil > 0) [self add:[NSString stringWithFormat:L(@"Isključen još %d min", @"Off for %d more min"), (int)((offUntil - nowT()) / 60) + 1] to:menu sel:NULL obj:nil];
+  if (offUntil > 0) [self add:[NSString stringWithFormat:@"Off for %d more min", (int)((offUntil - nowT()) / 60) + 1] to:menu sel:NULL obj:nil];
   else if (core.mode == MODE_OBSERVE) {
-    [self add:L(@"Probni režim: samo beleži, ništa ne dira", @"Test mode: only takes notes") to:menu sel:NULL obj:nil];
-    [self add:L(@"Uključi da sam rešava", @"Turn on automatic mode") to:menu sel:@selector(goAuto:) obj:nil];
+    [self add:@"Test mode: only takes notes" to:menu sel:NULL obj:nil];
+    [self add:@"Turn on automatic mode" to:menu sel:@selector(goAuto:) obj:nil];
   }
   [menu addItem:[NSMenuItem separatorItem]];
 
@@ -305,34 +300,32 @@ static int writeIcons(NSString *dir) {
   for (int i = 0; i < core.n; i++) if (core_candidate(&core, &core.p[i]) && (core.p[i].mem >= 50 * MB || core.p[i].paused)) idx[n++] = i;
   for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++)
     if (core.p[idx[b]].mem > core.p[idx[a]].mem) { int t = idx[a]; idx[a] = idx[b]; idx[b] = t; }
-  if (!n) [self add:L(@"Claude i Codex trenutno ne rade ništa teško", @"Claude and Codex are not running anything heavy") to:menu sel:NULL obj:nil];
+  if (!n) [self add:@"Claude and Codex are not running anything heavy" to:menu sel:NULL obj:nil];
   for (int a = 0; a < n && a < 12; a++) {
     Proc *p = &core.p[idx[a]];
     NSArray *o = @[@(p->pid), @(p->start)];
     NSMenu *x = [self sub:label(p) of:menu]; NSMenuItem *top = [menu itemAtIndex:[menu numberOfItems] - 1]; [top setRepresentedObject:o]; [self dress:top as:p];
-    if (p->paused) [self add:L(@"Nastavi", @"Resume") to:x sel:@selector(resumeOne:) obj:o]; else [self add:L(@"Pauziraj", @"Pause") to:x sel:@selector(pauseOne:) obj:o];
-    [[self add:L(@"Ne diraj ovaj proces", @"Leave this process alone") to:x sel:@selector(handsOff:) obj:o] setState:p->handsoff ? NSControlStateValueOn : NSControlStateValueOff];
+    if (p->paused) [self add:@"Resume" to:x sel:@selector(resumeOne:) obj:o]; else [self add:@"Pause" to:x sel:@selector(pauseOne:) obj:o];
+    [[self add:@"Leave this process alone" to:x sel:@selector(handsOff:) obj:o] setState:p->handsoff ? NSControlStateValueOn : NSControlStateValueOff];
     [x addItem:[NSMenuItem separatorItem]];
-    [self add:L(@"Ugasi…", @"Quit process…") to:x sel:@selector(killOne:) obj:o];
+    [self add:@"Quit process…" to:x sel:@selector(killOne:) obj:o];
   }
-  if (n > 12) [self add:[NSString stringWithFormat:L(@"i još %d", @"and %d more"), n - 12] to:menu sel:NULL obj:nil];
+  if (n > 12) [self add:[NSString stringWithFormat:@"and %d more", n - 12] to:menu sel:NULL obj:nil];
   [menu addItem:[NSMenuItem separatorItem]];
-  if (n) { [self add:L(@"Pauziraj sve", @"Pause all") to:menu sel:@selector(pauseAll:) obj:nil]; [self add:L(@"Nastavi sve", @"Resume all") to:menu sel:@selector(resumeAll:) obj:nil]; }
-  [self add:offUntil > 0 ? L(@"Uključi ponovo", @"Turn back on") : L(@"Isključi na 1 sat", @"Turn off for 1 hour") to:menu sel:@selector(toggleOff:) obj:nil];
+  if (n) { [self add:@"Pause all" to:menu sel:@selector(pauseAll:) obj:nil]; [self add:@"Resume all" to:menu sel:@selector(resumeAll:) obj:nil]; }
+  [self add:offUntil > 0 ? @"Turn back on" : @"Turn off for 1 hour" to:menu sel:@selector(toggleOff:) obj:nil];
 
-  NSMenu *s = [self sub:L(@"Podešavanja", @"Settings") of:menu];
-  [self choice:@"rezim" names:@[L(@"Samo beleži (probni režim)", @"Only take notes (test mode)"), L(@"Samo usporavaj", @"Only slow down"), L(@"Automatski (usporava i pauzira)", @"Automatic (slows and pauses)")] in:s];
+  NSMenu *s = [self sub:@"Settings" of:menu];
+  [self choice:@"mode" names:@[@"Only take notes (test mode)", @"Only slow down", @"Automatic (slows and pauses)"] in:s];
   [s addItem:[NSMenuItem separatorItem]];
-  [self choice:@"osetljivost" names:@[L(@"Reaguj ranije", @"React early"), L(@"Reaguj normalno", @"React normally"), L(@"Reaguj kasnije", @"React late")] in:s];
+  [self choice:@"sensitivity" names:@[@"React early", @"React normally", @"React late"] in:s];
   [s addItem:[NSMenuItem separatorItem]];
-  [self toggle:@"claude" name:L(@"Prati Claude", @"Watch Claude") in:s]; [self toggle:@"codex" name:L(@"Prati Codex", @"Watch Codex") in:s];
+  [self toggle:@"claude" name:@"Watch Claude" in:s]; [self toggle:@"codex" name:@"Watch Codex" in:s];
   [s addItem:[NSMenuItem separatorItem]];
-  [self toggle:@"javljaj" name:L(@"Javi kad nešto pauziraš", @"Notify me about pauses") in:s];
-  [s addItem:[NSMenuItem separatorItem]];
-  [self choice:@"jezik" names:@[L(@"Jezik kao na Macu", @"Same language as this Mac"), @"Srpski", @"English"] in:s];
-  [self add:L(@"Otvori dnevnik", @"Open log") to:menu sel:@selector(openLog:) obj:nil];
+  [self toggle:@"notify" name:@"Notify me about pauses" in:s];
+  [self add:@"Open log" to:menu sel:@selector(openLog:) obj:nil];
   [menu addItem:[NSMenuItem separatorItem]];
-  [self add:L(@"Zatvori Headroom", @"Quit Headroom") to:menu sel:@selector(quit:) obj:nil];
+  [self add:@"Quit Headroom" to:menu sel:@selector(quit:) obj:nil];
 }
 
 - (Proc *)from:(NSMenuItem *)i {
@@ -340,8 +333,8 @@ static int writeIcons(NSString *dir) {
   for (int k = 0; k < core.n; k++) if (core.p[k].pid == pid && core.p[k].start == st) return &core.p[k];
   return NULL;
 }
-- (void)pauseOne:(NSMenuItem *)i { Proc *p = [self from:i]; if (p && doPause(p, true)) logLine([L(@"Ručno pauziran ", @"Paused by hand ") stringByAppendingString:label(p)]); [self updateIcon]; }
-- (void)resumeOne:(NSMenuItem *)i { Proc *p = [self from:i]; if (p && doResume(p, 300)) logLine([L(@"Ručno nastavljen ", @"Resumed by hand ") stringByAppendingString:label(p)]); [self updateIcon]; }
+- (void)pauseOne:(NSMenuItem *)i { Proc *p = [self from:i]; if (p && doPause(p, true)) logLine([@"Paused by hand " stringByAppendingString:label(p)]); [self updateIcon]; }
+- (void)resumeOne:(NSMenuItem *)i { Proc *p = [self from:i]; if (p && doResume(p, 300)) logLine([@"Resumed by hand " stringByAppendingString:label(p)]); [self updateIcon]; }
 - (void)handsOff:(NSMenuItem *)i {
   Proc *p = [self from:i]; if (!p) return;
   p->handsoff = !p->handsoff;
@@ -352,56 +345,56 @@ static int writeIcons(NSString *dir) {
   Proc *p = [self from:i]; if (!p) return;
   int pid = p->pid; uint64_t st = p->start; NSString *nm = label(p);
   NSAlert *a = [[NSAlert alloc] init];
-  [a setMessageText:[NSString stringWithFormat:L(@"Ugasiti %@?", @"Quit %@?"), nm]];
-  [a setInformativeText:L(@"Ono što taj proces trenutno radi biće prekinuto.", @"Whatever it is doing right now will be cut off.")];
-  [a addButtonWithTitle:L(@"Odustani", @"Cancel")]; [a addButtonWithTitle:L(@"Ugasi", @"Quit")];
+  [a setMessageText:[NSString stringWithFormat:@"Quit %@?", nm]];
+  [a setInformativeText:@"Whatever it is doing right now will be cut off."];
+  [a addButtonWithTitle:@"Cancel"]; [a addButtonWithTitle:@"Quit"];
   [NSApp activateIgnoringOtherApps:YES];
   if ([a runModal] != NSAlertSecondButtonReturn) return;
-  if (mac_signal(pid, st, SIGTERM)) { mac_signal(pid, st, SIGCONT); logLine([L(@"Ručno ugašen ", @"Quit by hand ") stringByAppendingString:nm]); }
+  if (mac_signal(pid, st, SIGTERM)) { mac_signal(pid, st, SIGCONT); logLine([@"Quit by hand " stringByAppendingString:nm]); }
 }
-- (void)pauseAll:(id)x { (void)x; for (int i = 0; i < core.n; i++) { Proc *p = &core.p[i]; if (core_candidate(&core, p) && !p->handsoff && p->mem >= 50 * MB) doPause(p, true); } logLine(L(@"Ručno pauzirano sve", @"Paused all by hand")); [self updateIcon]; }
-- (void)resumeAll:(id)x { (void)x; for (int i = 0; i < core.n; i++) if (core.p[i].paused) doResume(&core.p[i], 60); logLine(L(@"Ručno nastavljeno sve", @"Resumed all by hand")); [self updateIcon]; }
+- (void)pauseAll:(id)x { (void)x; for (int i = 0; i < core.n; i++) { Proc *p = &core.p[i]; if (core_candidate(&core, p) && !p->handsoff && p->mem >= 50 * MB) doPause(p, true); } logLine(@"Paused all by hand"); [self updateIcon]; }
+- (void)resumeAll:(id)x { (void)x; for (int i = 0; i < core.n; i++) if (core.p[i].paused) doResume(&core.p[i], 60); logLine(@"Resumed all by hand"); [self updateIcon]; }
 - (void)toggleOff:(id)x {
   (void)x;
   if (offUntil > 0) offUntil = 0; else { offUntil = nowT() + 3600; releaseAll(); }
-  logLine(offUntil > 0 ? L(@"Isključen na 1 sat", @"Off for 1 hour") : L(@"Headroom je ponovo uključen", @"Headroom is back on")); [self updateIcon];
+  logLine(offUntil > 0 ? @"Off for 1 hour" : @"Headroom is back on"); [self updateIcon];
 }
 - (void)applySettings { NSInteger old = core.mode; bool a = core.watch[1], b = core.watch[2]; [self loadSettings];
   if ((NSInteger)core.mode != old || a != core.watch[1] || b != core.watch[2]) releaseAll(); [self updateIcon]; }
-- (void)goAuto:(id)x { (void)x; [[NSUserDefaults standardUserDefaults] setInteger:2 forKey:@"rezim"]; [self applySettings]; logLine(L(@"Uključen automatski rad", @"Automatic mode on")); }
+- (void)goAuto:(id)x { (void)x; [[NSUserDefaults standardUserDefaults] setInteger:2 forKey:@"mode"]; [self applySettings]; logLine(@"Automatic mode on"); }
 - (void)setChoice:(NSMenuItem *)i { NSArray *o = [i representedObject]; [[NSUserDefaults standardUserDefaults] setInteger:[o[1] integerValue] forKey:o[0]]; [self applySettings]; }
 - (void)flip:(NSMenuItem *)i { NSUserDefaults *d = [NSUserDefaults standardUserDefaults]; NSString *k = [i representedObject]; [d setBool:![d boolForKey:k] forKey:k]; [self applySettings]; }
 - (void)openLog:(id)x { (void)x; [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:logFile()]]; }
 - (void)quit:(id)x { (void)x; [NSApp terminate:nil]; }
 @end
 
-// Provera na pravom sistemu, na bezazlenom procesu "sleep". Pokreće je instalacija pre nego što bilo šta postavi.
-static int proba(void) {
+// Check on the real system, using a harmless "sleep" process. The build runs it before anything is installed.
+static int selfTest(void) {
   int bad = 0;
-#define CHECK(c, t) do { bool o_ = (c); printf("  %s %s\n", o_ ? "ok   " : "GREŠKA", t); if (!o_) bad++; } while (0)
+#define CHECK(c, t) do { bool o_ = (c); printf("  %s %s\n", o_ ? "ok   " : "FAILED", t); if (!o_) bad++; } while (0)
   Mem m = mac_memory();
-  printf("  memorija: %.1f od %.1f GB, slobodno %.0f%%, pritisak %d\n", (double)m.used / 1024 / (double)MB, (double)m.total / 1024 / (double)MB, m.avail, m.level);
-  CHECK(m.total > 0 && m.used > 0 && m.avail > 0 && m.avail <= 100, "čitanje memorije");
+  printf("  memory: %.1f of %.1f GB, %.0f%% free, pressure %d\n", (double)m.used / 1024 / (double)MB, (double)m.total / 1024 / (double)MB, m.avail, m.level);
+  CHECK(m.total > 0 && m.used > 0 && m.avail > 0 && m.avail <= 100, "reading memory");
   NSTask *t = [[NSTask alloc] init]; [t setLaunchPath:@"/bin/sleep"]; [t setArguments:@[@"30"]]; [t launch];
   int pid = [t processIdentifier]; usleep(300000);
   bool s = false; uint64_t st = mac_start(pid, &s);
-  CHECK(st > 0 && !s, "prepoznavanje procesa");
+  CHECK(st > 0 && !s, "recognizing a process");
   int n = mac_list(raw, MAX_RAW), f = -1; for (int i = 0; i < n; i++) if (raw[i].pid == pid) f = i;
-  CHECK(f >= 0 && !strcmp(raw[f].path, "/bin/sleep") && strstr(raw[f].args, "\n30") && raw[f].mem > 0, "spisak procesa");
-  CHECK(mac_slow(pid, st, true), "usporavanje"); CHECK(mac_slow(pid, st, false), "vraćanje brzine");
-  CHECK(!mac_signal(pid, st + 1, SIGSTOP), "zaštita od pogrešnog procesa");
-  mac_signal(pid, st, SIGSTOP); usleep(300000); mac_start(pid, &s); CHECK(s, "pauziranje");
-  mac_signal(pid, st, SIGCONT); usleep(300000); mac_start(pid, &s); CHECK(!s, "nastavljanje");
+  CHECK(f >= 0 && !strcmp(raw[f].path, "/bin/sleep") && strstr(raw[f].args, "\n30") && raw[f].mem > 0, "listing processes");
+  CHECK(mac_slow(pid, st, true), "slowing down"); CHECK(mac_slow(pid, st, false), "restoring speed");
+  CHECK(!mac_signal(pid, st + 1, SIGSTOP), "protection against the wrong process");
+  mac_signal(pid, st, SIGSTOP); usleep(300000); mac_start(pid, &s); CHECK(s, "pausing");
+  mac_signal(pid, st, SIGCONT); usleep(300000); mac_start(pid, &s); CHECK(!s, "resuming");
   [t terminate];
   return bad ? 1 : 0;
 }
 
 int main(int argc, const char **argv) {
   @autoreleasepool {
-    if (argc > 1 && !strcmp(argv[1], "--proba")) return proba();
-    if (argc > 2 && !strcmp(argv[1], "--ikona")) return writeIcons([NSString stringWithUTF8String:argv[2]]);
+    if (argc > 1 && !strcmp(argv[1], "--self-test")) return selfTest();
+    if (argc > 2 && !strcmp(argv[1], "--icons")) return writeIcons([NSString stringWithUTF8String:argv[2]]);
     int lock = open([[supportDir() stringByAppendingPathComponent:@"lock"] fileSystemRepresentation], O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB)) return 0;   // već radi
+    if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB)) return 0;   // already running
     signal(SIGTERM, onTerm); signal(SIGINT, onTerm);
     core_init(&core); recoverState();
     static Headroom *app; app = [[Headroom alloc] init];

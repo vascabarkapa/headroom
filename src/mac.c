@@ -32,7 +32,7 @@ Mem mac_memory(void) {
   uint64_t pg = (uint64_t)getpagesize();
   if (ok) {
     uint64_t app = s.internal_page_count > s.purgeable_count ? s.internal_page_count - s.purgeable_count : 0;
-    m.used = (app + s.wire_count + s.compressor_page_count) * pg;   // isto što Activity Monitor zove "Memory Used"
+    m.used = (app + s.wire_count + s.compressor_page_count) * pg;   // what Activity Monitor calls "Memory Used"
   }
   v = 0; l = sizeof v;
   if (!sysctlbyname("kern.memorystatus_level", &v, &l, NULL, 0) && v > 0) m.avail = v;
@@ -50,8 +50,8 @@ static void args(int pid, char *out, int n) {
   if (sysctl(q, 3, buf, &l, NULL, 0) || l <= sizeof(int)) return;
   int argc; memcpy(&argc, buf, sizeof argc);
   char *p = buf + sizeof argc, *e = buf + l;
-  while (p < e && *p) p++;                       // putanja
-  while (p < e && !*p) p++;                      // dopuna nulama
+  while (p < e && *p) p++;                       // path
+  while (p < e && !*p) p++;                      // zero padding
   int w = 0;
   for (int i = 0; i < argc && p < e && w < n - 2; i++) {
     if (i) out[w++] = '\n';
@@ -64,7 +64,7 @@ static void args(int pid, char *out, int n) {
 
 static int cmp(const void *a, const void *b) { return ((const Raw *)a)->pid - ((const Raw *)b)->pid; }
 
-// Argumente čitamo samo za nove procese; za stare ih prepisujemo iz prošlog spiska. To je najveća ušteda.
+// Arguments are read only for new processes; for known ones they are copied from the previous list. This is the biggest saving.
 int mac_list(Raw *out, int max) {
   static int pids[8192]; static Raw *prev; static int np; static size_t cap;
   int n = proc_listallpids(pids, sizeof pids), k = 0; uid_t me = getuid(); time_t t = time(NULL);
@@ -77,7 +77,7 @@ int mac_list(Raw *out, int max) {
     r->pid = pids[i]; r->ppid = (int)b.pbi_ppid; r->start = st(&b); r->stopped = b.pbi_status == 4; r->mem = 0;
     strlcpy(r->path, path, sizeof r->path);
     const Raw *o = np ? bsearch(r, prev, (size_t)np, sizeof *r, cmp) : NULL;
-    // Prvih 20 s proces još može da promeni ime (npr. "node (vitest 1)").
+    // For its first 20 s a process may still change its name (e.g. "node (vitest 1)").
     if (o && o->start == r->start && t - (time_t)b.pbi_start_tvsec > 20 && !strcmp(o->path, r->path)) memcpy(r->args, o->args, sizeof r->args);
     else args(r->pid, r->args, sizeof r->args);
     struct rusage_info_v2 u;
@@ -89,7 +89,7 @@ int mac_list(Raw *out, int max) {
   return k;
 }
 
-// Pre svakog zahvata proveravamo da je to i dalje isti proces, a ne neki novi sa istim brojem.
+// Before every action, check that this is still the same process and not a new one with the same pid.
 bool mac_slow(int pid, uint64_t start, bool on) {
   if (pid <= 1 || mac_start(pid, NULL) != start) return false;
   return setpriority(PRIO_DARWIN_PROCESS, (id_t)pid, on ? PRIO_DARWIN_BG : 0) == 0;

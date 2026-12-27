@@ -1,53 +1,54 @@
 # Headroom
 
-Mala Mac app u menu baru. Kad testovi koje pokrene Claude (ili Codex) počnu da troše previše RAM-a, Headroom ih uspori ili pauzira, pa ih nastavi kad se memorija oslobodi. Sama ne gasi ništa.
+A small Mac menu bar app that protects your Mac's memory while you work with AI agents. When the heavy processes they start use too much RAM, Headroom slows them down or pauses them, then resumes them once memory frees up. It never quits anything on its own.
 
-## Pokretanje
+## Getting started
 
-Potrebni su macOS 12 ili noviji i Xcode Command Line Tools (instalacija ih zatraži ako ih nema).
+You need macOS 12 or later and the Xcode Command Line Tools (the installer asks for them if they are missing).
 
 ```
-cd putanja/do/Headroom
-./install.sh      # sklopi, proveri i instaliraj u ~/Applications
-./uninstall.sh    # ugasi i ukloni
-./build.sh        # samo sklopi u build/Headroom.app
-./test.sh         # testovi logike
+cd path/to/Headroom
+./install.sh      # build, check and install into ~/Applications
+./uninstall.sh    # stop and remove
+./build.sh        # only build into build/Headroom.app
+./test.sh         # logic tests
 ```
 
-## Kako odlučuje
+## How it decides
 
-Pragovi važe za podešavanje „Reaguj normalno“.
+The thresholds below apply to the "React normally" setting.
 
-| Stanje | Kada | Šta radi |
+| State | When | What it does |
 |---|---|---|
-| U redu | slobodno je bar 25% memorije | nastavlja pauzirane jedan po jedan, pa vraća punu brzinu |
-| Tesno | slobodno je 20% ili manje, ili memorija brzo nestaje | usporava teške procese (prebacuje ih u pozadinski prioritet) |
-| Kritično | slobodno je 10% ili manje, ili macOS javi kritičan pritisak | pauzira najtežu polovinu, a ostali rade punom brzinom |
+| OK | at least 25% of memory is free | resumes paused processes one by one, then restores full speed |
+| Tight | 20% or less is free, or memory is disappearing quickly | slows heavy processes down (moves them to background priority) |
+| Critical | 10% or less is free, or macOS reports critical pressure | pauses the heaviest half while the rest run at full speed |
 
-- Dira samo procese veće od 100 MB koje su Claude ili Codex pokrenuli kroz shell.
-- Ne dira sam Claude i Codex, njihove MCP servere, sistemske procese, app iz `/Applications`, baze, Docker, git i ssh.
-- Dok memorije ima, čita samo njeno stanje na 3 sekunde, a procese pogleda na 15 sekundi. Kad zagusti, proverava svake sekunde.
-- Pre svakog zahvata proverava da je to i dalje isti proces. Spisak pauziranih čuva na disku, pa ih posle pada app nastavlja pri sledećem pokretanju.
+- It currently recognizes two agents: Claude and Codex. Each can be turned off in Settings.
+- It only touches processes larger than 100 MB that an agent started to run a command, such as tests, builds, scripts or browsers.
+- It does not touch the agents themselves, their MCP servers, system processes, apps from `/Applications`, databases, Docker, git or ssh.
+- While there is enough memory, it only reads the memory state every 3 seconds and looks at processes every 15 seconds. When memory gets tight, it checks every second.
+- Before every action it checks that this is still the same process. The list of paused processes is kept on disk, so after a crash the app resumes them the next time it starts.
 
-## Fajlovi
+## Files
 
-| Fajl | Šta je u njemu |
+| File | What is in it |
 |---|---|
-| `src/core.c`, `src/core.h` | logika: čiji je proces i kada se usporava, pauzira i nastavlja; bez macOS poziva |
-| `src/mac.c`, `src/mac.h` | čitanje memorije i procesa, usporavanje i signali |
-| `src/app.m` | ikonica, meni, podešavanja, dnevnik, srpski i engleski natpisi |
-| `src/Info.plist` | podaci o app i verzija |
-| `tests/test_core.c` | testovi prepoznavanja procesa i simulacija velikih testova |
+| `src/core.c`, `src/core.h` | the logic: whose process it is and when to slow, pause and resume it; no macOS calls |
+| `src/mac.c`, `src/mac.h` | reading memory and processes, slowing down and signals |
+| `src/app.m` | icon, menu, settings and log |
+| `src/Info.plist` | app details and version |
+| `tests/test_core.c` | process recognition tests and a simulation of heavy workloads |
 
-Pragovi se menjaju u `loadSettings` (`src/app.m`), a lista procesa koje ne dira u `core_protected` (`src/core.c`).
+The thresholds are set in `loadSettings` (`src/app.m`), and the list of processes it leaves alone is in `core_protected` (`src/core.c`).
 
-## Gde šta čuva
+## Where it keeps things
 
-- Dnevnik: `~/Library/Logs/Headroom.log`
-- Automatsko pokretanje: `~/Library/LaunchAgents/local.headroom.plist`
-- Stanje: `~/Library/Application Support/Headroom`
+- Log: `~/Library/Logs/Headroom.log`
+- Automatic start: `~/Library/LaunchAgents/local.headroom.plist`
+- State: `~/Library/Application Support/Headroom`
 
-## Ograničenja
+## Limitations
 
-- Pauziran test može da padne zbog timeouta ako pauza potraje. Dnevnik pokazuje šta je i kada pauzirano.
-- Ne vidi testove koji rade u virtuelnoj mašini ili Dockeru, ni komande koje sam pokreneš u Terminalu.
+- A paused process, such as a test, can fail with a timeout if the pause lasts too long. The log shows what was paused and when.
+- It does not see processes running in a virtual machine or Docker, or commands you run yourself in Terminal.
